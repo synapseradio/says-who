@@ -12,7 +12,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from support import PLUGIN_ROOT, isolated_environment, run_hook
+from support import PLUGIN_ROOT, SESSION_START, SUBAGENT_START, isolated_environment, run_hook
 
 from says_who.delivery import RULE_BODY
 
@@ -25,7 +25,7 @@ BELOW_DIVIDER = "## a-sample-rule\n\nEnd each unchecked claim with its mark."
 FIXTURE_RULE = f"# Sample\n\n{ABOVE_DIVIDER}\n\n---\n\n{BELOW_DIVIDER}\n"
 
 
-def plugin_shipping(root: Path, rule: str) -> Path:
+def plugin_shipping(root: Path, rule: str) -> None:
     """A copy of the plugin's code under `root`, shipping `rule` as its rule file."""
     ignore = shutil.ignore_patterns("__pycache__")
     for part in ("hooks", "says_who"):
@@ -33,32 +33,39 @@ def plugin_shipping(root: Path, rule: str) -> Path:
     shipped = root / RULE_BODY.relative_to(PLUGIN_ROOT)
     shipped.parent.mkdir()
     shipped.write_text(rule)
-    return root / "hooks" / "deliver-rule.py"
 
 
 class TheHookDeliversTheShippedRuleOnEveryStart(unittest.TestCase):
-    deliver: Path
+    shipped: Path
 
     @classmethod
     def setUpClass(cls) -> None:
         shipping = tempfile.TemporaryDirectory()
         cls.addClassCleanup(shipping.cleanup)
-        cls.deliver = plugin_shipping(Path(shipping.name) / "plugin", FIXTURE_RULE)
+        cls.shipped = Path(shipping.name) / "plugin"
+        plugin_shipping(cls.shipped, FIXTURE_RULE)
 
     def test_each_start_delivers_the_rule_body_into_the_models_context_only(self) -> None:
         starts = (
-            ("a session start", {"hook_event_name": "SessionStart", "source": "startup"}),
+            (
+                "a session start",
+                SESSION_START,
+                {"hook_event_name": "SessionStart", "source": "startup"},
+            ),
             (
                 "a start after a compaction",
+                SESSION_START,
                 {"hook_event_name": "SessionStart", "source": "compact"},
             ),
-            ("a subagent start", {"hook_event_name": "SubagentStart"}),
+            ("a subagent start", SUBAGENT_START, {"hook_event_name": "SubagentStart"}),
         )
-        for label, payload in starts:
+        for label, script, payload in starts:
             with self.subTest(start=label), tempfile.TemporaryDirectory() as scratch:
                 # An empty home and no plugin data: the rule text ships with the plugin.
                 env = isolated_environment(Path(scratch) / "home")
-                code, out, err = run_hook(payload, env=env, script=self.deliver)
+                code, out, err = run_hook(
+                    payload, env=env, script=self.shipped / script.relative_to(PLUGIN_ROOT)
+                )
                 assert code == 0, err
                 output = json.loads(out)
                 specific = output["hookSpecificOutput"]
@@ -79,7 +86,7 @@ class TheWiringDeliversOnBothStarts(unittest.TestCase):
             for event, matchers in WIRING.items()
             for matcher in matchers
             for hook in matcher["hooks"]
-            if "deliver-rule.py" in hook["command"]
+            if any(script.name in hook["command"] for script in (SESSION_START, SUBAGENT_START))
         }
         assert events == {"SessionStart", "SubagentStart"}, (
             "delivery dropped on one start leaves that agent untaught"

@@ -83,7 +83,7 @@ def _turn_state_path(directory, transcript_path) -> Path:
 def _load_turn_start(path) -> int:
     try:
         data = json.loads(path.read_text())
-    except OSError, ValueError:
+    except (OSError, ValueError):
         return 0
     offset = data.get("turn_start_offset") if isinstance(data, dict) else None
     return offset if isinstance(offset, int) and offset >= 0 else 0
@@ -283,7 +283,7 @@ def marked_lines(blocks) -> dict[str, list[str]]:
     """
     lines = [line for block in blocks for line in block.splitlines()]
     found = {mark: [] for mark in MARKS}
-    for line, prose in zip(lines, claim_lines(lines), strict=True):
+    for line, prose in zip(lines, claim_lines(lines)):
         stripped = claim_text(line)
         for mark in MARKS:
             if mark in prose and stripped not in found[mark]:

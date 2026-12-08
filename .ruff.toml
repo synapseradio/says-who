@@ -1,9 +1,9 @@
 line-length = 100
 
-# The hooks run on Python 3.14, which uv provisions for them
-# (hooks/with-python.sh), and tests/test_python_floor.py fails on syntax newer
-# than that.
-target-version = "py314"
+# The hooks run on Python 3.9, the version of /usr/bin/python3 that Apple's
+# Command Line Tools install, and tests/test_python_floor.py fails on syntax
+# newer than that.
+target-version = "py39"
 
 [lint]
 select = [

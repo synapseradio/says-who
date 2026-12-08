@@ -10,11 +10,17 @@ for the delegate to carry up, and the PostToolBatch hook shows each marked
 line once per session and never blocks.
 """
 
+from __future__ import annotations
+
 import tempfile
 import unittest
 from pathlib import Path
 
 from support import (
+    POST_TOOL_BATCH,
+    STOP,
+    SUBAGENT_HANDBACK,
+    SUBAGENT_STOP,
     assistant_text,
     entry,
     hook_output,
@@ -50,14 +56,14 @@ class HookCase(unittest.TestCase):
         path.write_text("\n".join(lines) + "\n")
         return str(path)
 
-    def run_pass(self, payload, *args) -> dict | None:
-        code, out, err = run_hook(payload, *args, env=self.env)
+    def run_pass(self, payload, script) -> dict | None:
+        code, out, err = run_hook(payload, env=self.env, script=script)
         assert code == 0, err
         return hook_output(out)
 
     def stop(self, message, *, delegate=False, **extra) -> dict | None:
         payload = {"stop_hook_active": False, "last_assistant_message": message, **extra}
-        return self.run_pass(payload, *(["--delegate"] if delegate else []))
+        return self.run_pass(payload, SUBAGENT_STOP if delegate else STOP)
 
 
 class AReplyEndingOnAMarkIsSentBack(HookCase):
@@ -207,7 +213,7 @@ class AHandbackReportIsCheckedBeforeItIsDelivered(HookCase):
             "tool_input": {"message": message},
             "agent_id": key,
         }
-        return self.run_pass(payload, "--handback")
+        return self.run_pass(payload, SUBAGENT_HANDBACK)
 
     def test_a_report_carrying_an_unsourced_mark_is_denied_with_that_line(self) -> None:
         result = required(self.handback(f"Findings:\n{self.MARKED}"))
@@ -240,7 +246,7 @@ class ABatchShowsEachMarkedLineOnceAndNeverBlocks(HookCase):
             "transcript_path": transcript,
             **extra,
         }
-        result = self.run_pass(payload, "--batch")
+        result = self.run_pass(payload, POST_TOOL_BATCH)
         assert "decision" not in (result or {}), "a batch pass never blocks the loop"
         return result
 
@@ -351,7 +357,7 @@ class AStopChecksOnlyTheMarksNotYetHandedBack(HookCase):
                 "session_id": "session-one",
                 "transcript_path": self.transcript(*self.OPENING),
             },
-            "--batch",
+            POST_TOOL_BATCH,
         )
         assert self.HANDED in required(batched)["hookSpecificOutput"]["additionalContext"]
 
@@ -361,7 +367,7 @@ class AStopChecksOnlyTheMarksNotYetHandedBack(HookCase):
     def test_a_line_a_batch_handed_back_and_a_later_message_dealt_with_does_not_block(self) -> None:
         self.hand_back_the_opening()
         dealt = self.transcript(
-            *self.OPENING, tool_result(), assistant_text("I checked it (hooks/verify-marks.py:1).")
+            *self.OPENING, tool_result(), assistant_text("I checked it (hooks/stop.py:1).")
         )
         assert self.stop_on(dealt, "Done.") is None, "the model already holds this line"
 

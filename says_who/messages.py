@@ -5,7 +5,7 @@ cannot know, so no generated line names a tool. Each line phrases the act to
 perform rather than the call to make.
 """
 
-from enum import StrEnum
+from enum import Enum
 
 from .marks import MARK_CARRY, MARK_RESOLVE, RELAY_MARKS
 
@@ -56,7 +56,7 @@ def _sections(lines_by_mark, instruction) -> str:
     )
 
 
-class Mode(StrEnum):
+class Mode(Enum):
     """What a pass does with its findings: block on them, carry them past the cap, or report them."""
 
     BLOCK = "block"

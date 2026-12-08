@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from support import assistant_text, isolated_environment, run_hook, user_text
+from support import POST_TOOL_BATCH, assistant_text, isolated_environment, run_hook, user_text
 
 SECRET = "The archive volume holds 3.7 thousand invoice scans [?]."
 WORDS = ("archive", "volume", "invoice", "3.7 thousand")
@@ -32,7 +32,7 @@ class TheRecordHoldsNoTextOfAReportedLine(unittest.TestCase):
                 "tool_calls": [{"tool_name": "Edit", "tool_input": {}, "tool_use_id": "edit-one"}],
             }
             env = isolated_environment(root / "home", state_dir=state)
-            code, out, err = run_hook(payload, "--batch", env=env)
+            code, out, err = run_hook(payload, env=env, script=POST_TOOL_BATCH)
             assert code == 0, err
             assert SECRET in out, "the report itself must still carry the line"
             files = sorted(state.glob("*"))

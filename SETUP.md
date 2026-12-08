@@ -13,10 +13,16 @@ Some steps happen inside the person's Claude Code session, which you cannot type
 2. Run this command:
 
    ```sh
-   uv --version
+   command -v python3
    ```
 
-   The output must start with `uv `. If the command is not found, continue: the hooks install uv into the plugin's data directory on their first run, and uv provisions the Python 3.14 the hooks run on, in that directory too. The first run needs the network.
+   The output is the path of a `python3`. On macOS, when the path is `/usr/bin/python3`, run `xcode-select -p` next; it must exit 0. Without Apple's Command Line Tools, `/usr/bin/python3` is a placeholder that opens an install dialog on the person's screen when run, so run nothing else against it.
+
+3. Run `python3 --version`.
+
+   The output must show `Python 3.9` or a later version. The hooks run on this `python3`, and the plugin installs no Python of its own.
+
+   If `python3` is missing or older, or the macOS check above failed, the plugin still installs, but its hooks run no checks and say so in each session. Tell the person, ask whether to continue, and name the fix: a `python3` of 3.9 or later on the `PATH`, or on a Mac, Apple's Command Line Tools.
 
 ## 2. Install
 

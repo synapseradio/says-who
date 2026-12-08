@@ -17,8 +17,8 @@ artifacts have to agree about which tokens exist:
   what each one obliges. It teaches marks.
 
 This plugin ships both. The hooks recognize marks, `rule-text/says-who.md`
-teaches them, and `hooks/deliver-rule.py` delivers that file at session start
-and at subagent start. The two stay separate files, so they can drift apart.
+teaches them, and `hooks/session-start.py` and `hooks/subagent-start.py` deliver that
+file at session start and at subagent start. The two stay separate files, so they can drift apart.
 Two failures follow, and both are quiet. A mark the rule text teaches and the
 hooks do not check lets every claim under it leave the session unverified. A
 mark the hooks block and no rule text mentions corrects a model against
@@ -68,12 +68,12 @@ message prints a name.
 
 The hooks enforce the vocabulary, which settles the ownership question: the
 plugin owns it. The rule text ships beside it as prose, and
-`hooks/deliver-rule.py` delivers it, so the enforced vocabulary is readable
+`hooks/session-start.py` and `hooks/subagent-start.py` deliver it, so the enforced vocabulary is readable
 and checkable from here without reaching into anything outside the plugin.
 
 `tests/test_delivery.py` covers delivery. It copies the plugin's code into a
-temp folder beside a sample rule file, runs the real `hooks/deliver-rule.py`
-there, and checks three outcomes: the part of the file below the divider
+temp folder beside a sample rule file, runs the real `hooks/session-start.py`
+and `hooks/subagent-start.py` there, and checks three outcomes: the part of the file below the divider
 reaches the model's context, the part above it stays out, and no
 `systemMessage` is sent, so the user's transcript never prints the rule text.
 The test needs no path from anyone and takes no setting.
@@ -182,7 +182,7 @@ that or resolves the mark. The only other end is the harness's own: after
 eight consecutive continuations it overrides the next block and ends the turn
 (<https://code.claude.com/docs/en/hooks>). No hook output prevents that
 override, so a block cannot be the only way a finding reaches the model.
-`BLOCK_CAP = 2` in `hooks/verify-marks.py` is the most blocks one turn draws,
+`BLOCK_CAP = 2` in `says_who/passes.py` is the most blocks one turn draws,
 well short of the override. Once a turn holds that many, a Stop,
 SubagentStop or handback pass that would block returns the same findings as
 `additionalContext`, with a `systemMessage` mirror, and never blocks again
@@ -205,7 +205,7 @@ through a `SubagentHandback` tool call, and the report is the call's
 `tool_input.message`. `last_assistant_message` at SubagentStop then holds
 only the subagent's closing text
 (<https://code.claude.com/docs/en/hooks>). `hooks/hooks.json` matches
-`verify-marks.py --handback` as a PreToolUse hook on `SubagentHandback`, and
+`hooks/subagent-handback.py` as a PreToolUse hook on `SubagentHandback`, and
 the pass runs the delegate check of the SubagentStop pass on that message
 alone, with the same record and the same cap.
 
@@ -242,7 +242,7 @@ of eight consecutive continuations, per
 <https://code.claude.com/docs/en/hooks>. Re-sending the listing every pass is
 a loop, wasteful for all eight, so a record decides what a later pass sends.
 
-`verify-marks.py` keeps that record per turn, in a file of its own beside the
+`says_who/passes.py` keeps that record per turn, in a file of its own beside the
 batch record: a fingerprint of every line it sent the model since the turn's
 first pass. A later pass sends each line once. A line already in the record
 returns nothing, and a line first written after a block, or in a turn another
@@ -275,62 +275,66 @@ block's listing is not repeated by the next batch while the model runs the
 checks that resolve it. The batch record format stays as it is, and the pass
 still records each line it sends there.
 
-## The uv launcher and where it installs
+## The guard and the Python it runs on
 
-The floor is Python 3.14, because no supported machine runs below it, and uv
-is required. `hooks/with-python.sh` runs each hook script with
-`uv run --python 3.14 --no-project`, so a 3.14 interpreter runs it even where
-the system `python3` is older, and the launcher never falls back to the
-system Python.
+The hooks run on the `python3` already on the machine, and the code runs on
+Python 3.9 through 3.14. The floor is 3.9, the version of `/usr/bin/python3`
+that Apple's Command Line Tools install, so a Mac that has the tools needs
+nothing added. The plugin installs no interpreter, downloads nothing and
+writes no file to start a hook, so a hook starts offline on first use. The
+limit is that the plugin does not choose the interpreter: the hooks run under
+whichever usable `python3` the `PATH` names, and the test suite covers the
+two ends of the range, 3.9 and 3.14.
 
-Everything the launcher installs goes in `${CLAUDE_PLUGIN_DATA}`, never in
-`$HOME/.local/bin` or another home path. The harness exports that variable to
-every hook as "the plugin's persistent data directory, for dependencies and
-state that should survive plugin updates", and describes the pattern of
-checking for the dependency on first use and installing on a miss
-(<https://code.claude.com/docs/en/hooks>). The launcher resolves uv in this
-order:
+Every command in `hooks/hooks.json` has this form, with the event's own file
+in place of `<event-file>`:
 
-1. `uv` on `PATH`.
-2. `${CLAUDE_PLUGIN_DATA}/bin/uv`.
-3. Astral's standalone installer, run with
-   `UV_INSTALL_DIR="${CLAUDE_PLUGIN_DATA}/bin"` and `UV_NO_MODIFY_PATH=1`,
-   which edits no shell profile.
+```sh
+bash "${CLAUDE_PLUGIN_ROOT}/hooks/run-hook.sh" "${CLAUDE_PLUGIN_ROOT}/hooks/<event-file>.py"
+```
 
-It also sets `UV_PYTHON_INSTALL_DIR` and `UV_CACHE_DIR` under
-`${CLAUDE_PLUGIN_DATA}`, so a downloaded 3.14 and uv's cache land there too,
-beside the `verify-marks` record the hooks keep in the same directory. Where
-`CLAUDE_PLUGIN_DATA` is unset, as outside the harness, the launcher fails
-through the path below before it resolves or installs anything, so nothing is
-written to a home directory.
+`hooks/run-hook.sh`, the guard, is a short bash file written for bash 3.2,
+the `/bin/bash` of macOS. It looks for a usable `python3` and runs the hook
+file under it, with stdin and stdout passed through untouched. A `python3` is
+usable when:
 
-## What the launcher hands back when it cannot run a hook
+- the `python3` on `PATH` reports 3.9 or later from `python3 --version`.
+- where it resolves to `/usr/bin/python3` on macOS, `xcode-select -p` exits 0.
+  On a Mac without Apple's Command Line Tools, `/usr/bin/python3` is a
+  placeholder that opens an "install the developer tools" dialog when run, and
+  this rule keeps the guard from ever running it.
 
-`hooks/with-python.sh` runs before any hook script, so a failure there
-(no `CLAUDE_PLUGIN_DATA`, or no uv and no way to install one) is the one
-output no Python code can shape. It still follows the contract that every
-output reaches the model. A
-non-zero exit shows the user a hook error and the model nothing
-(<https://code.claude.com/docs/en/hooks>), so on failure the launcher reads
-`hook_event_name` from the payload and prints the event's own model-facing
-JSON on stdout with exit 0, naming uv and the cause, with the same text as
-`systemMessage`:
+The guard needs no `CLAUDE_PLUGIN_DATA` to start a hook. The hooks still read
+it to place their state directory, where they keep the `verify-marks` record.
+
+## What the guard hands back when there is no usable python3
+
+A machine with none (no `python3` on `PATH`, one older than 3.9, or the macOS
+case above) leaves no Python code to shape the output, so the guard shapes it.
+It still follows the contract that every output reaches the model. A non-zero
+exit shows the user a hook error and the model nothing
+(<https://code.claude.com/docs/en/hooks>), so the guard reads
+`hook_event_name` from the payload, exits 0, prints one line on stderr, and
+prints on stdout the JSON its event expects. The text says the checks are off,
+and names python3 3.9 and the reason. `systemMessage` carries the same text.
 
 - SessionStart, SubagentStart and PostToolBatch carry it as
-  `hookSpecificOutput.additionalContext`.
+  `hookSpecificOutput` with `hookEventName` and `additionalContext`.
+- PreToolUse, matched on `SubagentHandback`, carries the same and adds
+  `permissionDecision` `"allow"`, so the handback goes through.
 - Stop and SubagentStop block with `reason`, and say nothing once
-  `stop_hook_active` is set, so the failure sent once does not loop to the
+  `stop_hook_active` is true, so the notice sent once does not loop to the
   harness's cap.
+- Any other event, and a payload whose event cannot be read, blocks with
+  `reason`.
 
-A payload with no readable event falls back to one stderr line and exit 1,
-since there is no event field to put the text in. `tests/test_with_python.py`
-holds each form.
+`tests/test_run_hook.py` holds each form.
 
 ## Why delivery runs on both start events
 
 Enforcement on its own would correct a model against something nothing taught
 it, so the teaching ships with it. `rule-text/says-who.md` holds the
-rule text, and `hooks/deliver-rule.py` hands it over at every start. It is
+rule text, and `hooks/session-start.py` and `hooks/subagent-start.py` hand it over at every start. It is
 the one output with no `systemMessage`: the text is the same at every start,
 and a mirror would print the whole rule into the user's transcript each time.
 The user reads it in `rule-text/says-who.md`.
@@ -389,29 +393,34 @@ this" and "a person must" could not tell the two apart.
 
 ## Testing
 
-From the plugin directory, with Python 3.14 or later:
+From the plugin directory, with uv, a development tool the plugin's hooks never
+use:
 
 ```sh
+uv run --no-project --python 3.9 python -m unittest discover -s tests -q
 uv run --no-project --python 3.14 python -m unittest discover -s tests -q
 ```
 
+`mise run check` runs lint, type check, then the suite under both versions.
+To run one file, add `-p '<file>'` after `-s tests`.
+
 The tests need only the standard library and read nothing outside the plugin.
-`tests/test_python_floor.py` parses every shipped module at Python 3.14, and
-`tests/test_with_python.py` holds the uv launcher to the same floor.
+`tests/test_python_floor.py` parses every shipped module at Python 3.9, and
+`tests/test_run_hook.py` tests the guard.
 
 To check an installed copy without a session, feed each hook its input by
 hand. `PLUGIN_DIR` is the `installPath` from `claude plugin list --json`, or
 `readFromFolder` where that key is present.
 
 ```sh
-printf '%s' '{"hook_event_name":"SessionStart"}' | bash "PLUGIN_DIR/hooks/with-python.sh" "PLUGIN_DIR/hooks/deliver-rule.py"
+printf '%s' '{"hook_event_name":"SessionStart"}' | bash "PLUGIN_DIR/hooks/run-hook.sh" "PLUGIN_DIR/hooks/session-start.py"
 ```
 
 prints JSON that starts
 `{"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": "<!-- rule: says-who -->`.
 
 ```sh
-printf '%s' '{"stop_hook_active":false,"last_assistant_message":"Nobody else calls it [?]."}' | bash "PLUGIN_DIR/hooks/with-python.sh" "PLUGIN_DIR/hooks/verify-marks.py"
+printf '%s' '{"stop_hook_active":false,"last_assistant_message":"Nobody else calls it [?]."}' | bash "PLUGIN_DIR/hooks/run-hook.sh" "PLUGIN_DIR/hooks/stop.py"
 ```
 
 prints JSON that starts `{"decision": "block"`. With the mark removed, it

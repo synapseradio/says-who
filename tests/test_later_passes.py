@@ -3,11 +3,20 @@
 uv run --no-project --python 3.14 python -m unittest discover -s tests -p test_later_passes.py -v
 """
 
+from __future__ import annotations
+
 import tempfile
 import unittest
 from pathlib import Path
 
-from support import hook_output, isolated_environment, required, run_hook
+from support import (
+    STOP,
+    SUBAGENT_STOP,
+    hook_output,
+    isolated_environment,
+    required,
+    run_hook,
+)
 
 FIRST = "The parser keeps three tests [?]."
 SECOND = "The vendor said the flag is gone [.?]."
@@ -48,8 +57,8 @@ class HookCase(unittest.TestCase):
         }
         code, stdout, stderr = run_hook(
             payload,
-            *(["--delegate"] if delegate else []),
             env=self.env,
+            script=SUBAGENT_STOP if delegate else STOP,
             in_process=in_process,
         )
         assert code == 0, f"{stdout}{stderr}"

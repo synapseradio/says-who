@@ -1,16 +1,4 @@
-#!/usr/bin/env python3
-"""The verification pass for epistemic marks, run from four hook events.
-
-Bare from Stop, blocking on a pass that finds a line still owed an act, up to
-BLOCK_CAP blocks in a turn.
-With --delegate from SubagentStop, where a relaying mark is left standing for
-the delegate's own report to carry, since nothing this hook returns reaches
-the caller. With --handback from PreToolUse on SubagentHandback, which reads
-the report a subagent in auto mode delivers through that tool and denies it
-in place of a SubagentStop block. With --batch from PostToolBatch, which
-never blocks, reports a line once per session, speaks only after a batch
-holding a write call, and skips a line the turn's record shows a Stop,
-SubagentStop or handback pass already sent.
+"""The verification passes for epistemic marks, shared by the Stop, SubagentStop, handback and batch hooks.
 
 Every pass reads the model's own text for marks alone, and stays silent
 about lines the model was already sent.
@@ -24,36 +12,29 @@ as continued carries its findings as context. A handback pass cannot tell a
 retry from a first call without that record, so it never denies there.
 """
 
-import json
 import sys
-import time
 from dataclasses import dataclass
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-
+from says_who.hookio import emit
 from says_who.ledger import (
     fingerprint,
     forget_turn,
     prepare,
-    prune,
     read_reported,
     read_turn,
     state_dir,
     state_key,
     state_path,
     unrecorded,
-    write_reported,
     write_turn,
 )
 from says_who.marks import RELAY_MARKS
-from says_who.messages import Mode, build_context, build_findings
-from says_who.output import block, context, deny
+from says_who.messages import Mode, build_findings
+from says_who.output import block, context
 from says_who.scan import (
-    batch_transcript,
     claim_text,
     last_turn_entries,
-    last_turn_text,
     marked_lines,
     text_blocks,
 )
@@ -70,12 +51,6 @@ BLOCK_CAP = 2
 # Without a state directory no count survives a pass. The first pass blocks,
 # and a pass arriving with stop_hook_active set counts as following that block.
 UNRECORDED_CAP = 1
-
-
-def emit(output) -> None:
-    """Print one hook output and end the pass."""
-    json.dump(output, sys.stdout)
-    sys.exit(0)
 
 
 def flat(*groups) -> list[str]:
@@ -262,7 +237,8 @@ def split_relay(lines_by_mark, delegate) -> dict[str, list[str]]:
     return {token: lines_by_mark.pop(token) for token in RELAY_MARKS if token in lines_by_mark}
 
 
-def run_stop(payload, delegate) -> None:
+def stop_pass(payload, *, event: str, delegate: bool) -> None:
+    """The Stop or SubagentStop pass. `event` is "Stop" or "SubagentStop". Prints at most one output, then exits 0."""
     # The harness flushes the turn's assistant entries after Stop hooks run,
     # so last_assistant_message carries the final reply and the transcript
     # supplies the earlier messages of the same turn.
@@ -291,7 +267,6 @@ def run_stop(payload, delegate) -> None:
     found = findings_for(reply, turn, delegate=delegate, texts=texts, handed_back=handed_back)
     record(turn, found)
 
-    event = "SubagentStop" if delegate else "Stop"
     if found.owed:
         mode = Mode.CAPPED if turn.capped else Mode.BLOCK
         message = message_for(mode, found, delegate)
@@ -304,92 +279,3 @@ def run_stop(payload, delegate) -> None:
     if found.relay:
         emit(context(event, build_findings(Mode.NOTICE, {}, found.relay, delegate)))
     sys.exit(0)
-
-
-def run_handback(payload) -> None:
-    """Check the report a subagent delivers through SubagentHandback, before it is delivered.
-
-    A PreToolUse hook matched on SubagentHandback receives the report as
-    `tool_input.message`, and a `deny` makes Claude Code tell the subagent
-    up to three times that its report was not delivered, after which the
-    subagent ends with no report, per
-    https://code.claude.com/docs/en/hooks. A deny therefore counts against
-    the turn's block cap like a SubagentStop block, and a pass at the cap, or
-    one that cannot record its denial, allows the handback with its findings
-    as context, so a report is delivered on the third try at the latest.
-    """
-    tool_input = payload.get("tool_input")
-    message = tool_input.get("message") if isinstance(tool_input, dict) else None
-    if not isinstance(message, str):
-        sys.exit(0)
-    turn = open_turn(payload, None)
-    found = findings_for(message, turn, delegate=True)
-    counted = record(turn, found)
-
-    event = "PreToolUse"
-    if found.owed:
-        denying = not turn.capped and counted
-        text = message_for(Mode.BLOCK if denying else Mode.CAPPED, found, True)
-        if denying:
-            emit(deny(text))
-        emit(context(event, text))
-    if found.relay:
-        emit(context(event, build_findings(Mode.NOTICE, {}, found.relay, True)))
-    sys.exit(0)
-
-
-# The tools whose calls can carry a claim out of the agent's hands. Bash and
-# MCP tools stay out, since their side effects cannot be told from the name.
-WRITE_TOOLS = frozenset({"Edit", "Write", "NotebookEdit", "Agent", "SendMessage"})
-
-
-def holds_write_call(payload) -> bool:
-    """Whether the batch holds a write call, true where the payload lists no calls."""
-    calls = payload.get("tool_calls")
-    if not isinstance(calls, list):
-        return True
-    return any(isinstance(call, dict) and call.get("tool_name") in WRITE_TOOLS for call in calls)
-
-
-def run_batch(payload) -> None:
-    if not holds_write_call(payload):
-        sys.exit(0)
-    transcript = batch_transcript(payload)
-    if not transcript or not Path(transcript).exists():
-        sys.exit(0)
-    lines_by_mark = marked_lines(last_turn_text(transcript))
-    directory = state_dir()
-    if not prepare(directory):
-        sys.exit(0)
-    prune(directory, time.time())
-    path = state_path(directory, state_key(payload))
-    reported = read_reported(path)
-    sent, _ = read_turn(state_path(directory, f"{state_key(payload)}-stop-sent"))
-    seen = set(reported) | set(sent)
-    fresh = unrecorded(lines_by_mark, seen)
-    if not fresh:
-        sys.exit(0)
-    for line in flat(fresh):
-        fp = fingerprint(line)
-        if fp not in seen:
-            seen.add(fp)
-            reported.append(fp)
-    write_reported(path, reported)
-    emit(context("PostToolBatch", build_context(fresh, delegate=bool(payload.get("agent_id")))))
-
-
-def main() -> None:
-    try:
-        payload = json.load(sys.stdin)
-    except ValueError:
-        sys.exit(0)
-    args = sys.argv[1:]
-    if "--batch" in args:
-        run_batch(payload)
-    if "--handback" in args:
-        run_handback(payload)
-    run_stop(payload, delegate="--delegate" in args)
-
-
-if __name__ == "__main__":
-    main()

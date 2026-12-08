@@ -16,7 +16,10 @@ run = "pyright"
 [tasks.test]
 description = "Run the test suite"
 env = { PYTHONDONTWRITEBYTECODE = "1" }
-run = "uv run --no-project --python 3.14 python -m unittest discover -s tests -q"
+run = [
+  "uv run --no-project --python 3.9 python -m unittest discover -s tests -q",
+  "uv run --no-project --python 3.14 python -m unittest discover -s tests -q",
+]
 
 [tasks.check]
 description = "Lint, type check, and test, in that order"

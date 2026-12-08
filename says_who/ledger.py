@@ -70,7 +70,7 @@ def _read_json(path) -> object:
     """The value stored at `path`, or None where it is missing or unreadable."""
     try:
         return json.loads(path.read_text())
-    except OSError, ValueError:
+    except (OSError, ValueError):
         return None
 
 

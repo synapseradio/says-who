@@ -4,8 +4,11 @@ conftest.py puts the plugin root on the import path, and pytest puts this
 directory there, so a test module imports this one as `support`.
 """
 
+from __future__ import annotations
+
 import contextlib
 import functools
+import importlib.machinery
 import importlib.util
 import io
 import json
@@ -18,7 +21,13 @@ from types import ModuleType
 from unittest import mock
 
 PLUGIN_ROOT = Path(__file__).resolve().parent.parent
-VERIFY_MARKS = PLUGIN_ROOT / "hooks" / "verify-marks.py"
+HOOKS = PLUGIN_ROOT / "hooks"
+SESSION_START = HOOKS / "session-start.py"
+SUBAGENT_START = HOOKS / "subagent-start.py"
+POST_TOOL_BATCH = HOOKS / "post-tool-batch.py"
+SUBAGENT_HANDBACK = HOOKS / "subagent-handback.py"
+STOP = HOOKS / "stop.py"
+SUBAGENT_STOP = HOOKS / "subagent-stop.py"
 
 # Each test finishes within ten seconds, so a launch that outlasts this fails
 # the test with room to report it.
@@ -87,7 +96,7 @@ def exit_status(code: str | int | None) -> int:
 def load_entrypoint(script: Path) -> ModuleType:
     """A hook script's module, loaded once so a pass can run without a launch."""
     spec = importlib.util.spec_from_file_location(f"{script.stem}_entrypoint", script)
-    if spec is None or spec.loader is None:
+    if spec is None or not isinstance(spec.loader, importlib.machinery.SourceFileLoader):
         message = f"no loader for {script}"
         raise ImportError(message)
     module = importlib.util.module_from_spec(spec)
@@ -97,9 +106,9 @@ def load_entrypoint(script: Path) -> ModuleType:
 
 def run_hook(
     payload,
-    *args: str,
+    *,
     env: dict[str, str],
-    script: Path = VERIFY_MARKS,
+    script: Path,
     in_process: bool = False,
     timeout: float = HOOK_TIMEOUT,
 ) -> tuple[int, str, str]:
@@ -111,7 +120,7 @@ def run_hook(
     """
     if not in_process:
         completed = subprocess.run(
-            [sys.executable, str(script), *args],
+            [sys.executable, str(script)],
             input=json.dumps(payload),
             capture_output=True,
             text=True,
@@ -124,13 +133,12 @@ def run_hook(
     stdout = io.StringIO()
     stderr = io.StringIO()
     code = 0
-    with (
-        mock.patch.dict(os.environ, env, clear=True),
-        mock.patch.object(sys, "argv", [str(script), *args]),
-        mock.patch.object(sys, "stdin", io.StringIO(json.dumps(payload))),
-        contextlib.redirect_stdout(stdout),
-        contextlib.redirect_stderr(stderr),
-    ):
+    with contextlib.ExitStack() as patches:
+        patches.enter_context(mock.patch.dict(os.environ, env, clear=True))
+        patches.enter_context(mock.patch.object(sys, "argv", [str(script)]))
+        patches.enter_context(mock.patch.object(sys, "stdin", io.StringIO(json.dumps(payload))))
+        patches.enter_context(contextlib.redirect_stdout(stdout))
+        patches.enter_context(contextlib.redirect_stderr(stderr))
         try:
             entrypoint.main()
         except SystemExit as ended:

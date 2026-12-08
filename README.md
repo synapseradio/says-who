@@ -43,7 +43,7 @@ The checks run on your computer, read the session's conversation there, and call
 - **Checking takes extra time.** A reply can go back up to two times in a turn, and each rewrite is one more response from Claude. After the second, the plugin shows its findings to you and to Claude without sending the reply back.
 - **A mark in code formatting is no claim.** When Claude writes a mark between backticks to talk about it, or right after the mark's name, the hooks leave the line alone.
 - **The check reads marks only.** It cannot see a guess written as plain fact or in words such as "probably"; the instructions ask Claude to mark those, and no check backs that up.
-- **First use downloads Python.** Where your computer lacks them, the plugin downloads uv, a tool that installs Python, and Python 3.14 into its own data folder, which needs an internet connection once. If that fails, the plugin runs without instructions or checks and tells you so.
+- **It runs on the Python already on your computer.** The hooks need a `python3` of version 3.9 or later on your `PATH`, and the plugin installs and downloads nothing. A Mac has one once Apple's Command Line Tools are installed; without them, the Mac counts as having none. Where no usable `python3` is found, the plugin runs without instructions or checks and tells you so.
 
 ## Install
 

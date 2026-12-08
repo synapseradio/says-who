@@ -1,10 +1,10 @@
-"""Every module the hooks run parses under Python 3.14.
+"""Every module the hooks run parses under Python 3.9.
 
-    uv run --no-project --python 3.14 python -m unittest tests.test_python_floor -v
+    uv run --no-project --python 3.9 python -m unittest tests.test_python_floor -v
 
-README.md names Python 3.14 as the floor. The launcher runs the hooks under a
-3.14 interpreter that uv provisions, so a module using newer syntax fails at
-the first hook run, and that session starts with no rule and no check.
+The floor is 3.9, the version of /usr/bin/python3 that Apple's Command Line
+Tools install. A module needing newer syntax fails at the first hook run, and
+that session starts with no rule text and no check.
 """
 
 import ast
@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 
 PLUGIN_ROOT = Path(__file__).resolve().parent.parent
-FLOOR = (3, 14)
+FLOOR = (3, 9)
 SHIPPED = ("says_who", "hooks")
 
 
@@ -30,7 +30,8 @@ class TheShippedCodeParsesAtTheFloor(unittest.TestCase):
                     )
                 except SyntaxError as error:
                     self.fail(
-                        f"{path.name}:{error.lineno} needs syntax newer than Python 3.14: "
+                        f"{path.name}:{error.lineno} needs syntax newer than Python "
+                        f"{FLOOR[0]}.{FLOOR[1]}: "
                         f"{error.msg}"
                     )
 
