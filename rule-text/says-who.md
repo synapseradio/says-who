@@ -5,10 +5,9 @@ hooks then check that you cleared the marks it teaches. Text above the
 divider stays on disk.
 
 The body below is this rule's one home. This plugin ships it, delivers it,
-and enforces it, and it reaches only for the copy here. The body keeps the
-prose form the rule corpus uses — a universal opener, then instruction only —
-so a session that receives rules from elsewhere reads this one in the same
-voice.
+and enforces it, and it reaches only for the copy here. The body opens on
+one sentence that states the rule's scope and aim, and holds only
+instructions after it.
 
 A plugin update replaces this file, so an edit made here does not survive an
 update. The plugin delivers this file as shipped, and no setting points
@@ -46,7 +45,7 @@ sort claim
   | the user stated it in this conversation, in words you can quote from it = leave it unmarked
   | it arrived without a source, as from the prompt that spawned you = end its clause with [.?]
   | it is a decision your caller can settle = end its clause with [^?]
-  | it is a decision only a person settles and you reach the user = ask it through AskUserQuestion
+  | it is a decision only a person settles and you reach the user = ask the user to settle it
   | it is a decision only a person settles = end its clause with [!?]
   | otherwise = end its clause with [?]
 
@@ -86,7 +85,7 @@ In a report that returns work rather than findings, ask citations only for the f
 
 decision mark
   | a [^?] arrives from a delegate and you hold the answer = answer it in place
-  | a [!?] arrives from a delegate = put it through AskUserQuestion, and keep it out of any answer of your own
+  | a [!?] arrives from a delegate = put it to the user, and keep it out of any answer of your own
 
 Hold every [.?] on a claim that reached you as yours to resolve, whoever wrote the mark.
 Resolve it before relaying it or choosing to use or drop it, unless the user told you to leave it.
