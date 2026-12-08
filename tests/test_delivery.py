@@ -2,7 +2,7 @@
 
     uv run --no-project --python 3.14 python -m unittest discover -s tests -p test_delivery.py -v
 
-https://github.com/synapseradio/says-who/blob/main/features/plugins/says-who/README.md promises rule text at every session start and subagent start, from
+https://github.com/synapseradio/says-who/blob/main/README.md promises rule text at every session start and subagent start, from
 a plugin that reads none of the user's configuration.
 """
 
