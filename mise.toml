@@ -1,0 +1,23 @@
+[tools]
+python = "3.14"
+uv = "0.13.10"
+ruff = "0.17.6"
+"pipx:pyright" = "1.1.414"
+lefthook = "2.2.4"
+
+[tasks.lint]
+description = "Lint with ruff"
+run = "ruff check ."
+
+[tasks.typecheck]
+description = "Type check with pyright"
+run = "pyright"
+
+[tasks.test]
+description = "Run the test suite"
+env = { PYTHONDONTWRITEBYTECODE = "1" }
+run = "uv run --no-project --python 3.14 python -m unittest discover -s tests -q"
+
+[tasks.check]
+description = "Lint, type check, and test, in that order"
+run = [{ task = "lint" }, { task = "typecheck" }, { task = "test" }]
