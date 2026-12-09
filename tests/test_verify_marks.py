@@ -54,10 +54,41 @@ class HookCase(unittest.TestCase):
         path.write_text("\n".join(lines) + "\n")
         return str(path)
 
-    def run_pass(self, payload, script) -> dict | None:
-        code, out, err = run_hook(payload, env=self.env, script=script)
+    def run_pass(self, payload, script, *, env=None) -> dict | None:
+        code, out, err = run_hook(payload, env=self.env if env is None else env, script=script)
         assert code == 0, err
         return hook_output(out)
+
+    def enforcement_runs(self, line: str, tag: str) -> dict[str, tuple[Path, dict]]:
+        """A payload per enforcement hook, each presenting `line` as the model's text.
+
+        `tag` keeps each run's agent and session distinct, so that no run meets
+        a per-turn block limit or a line already shown in an earlier one.
+        """
+        transcript = self.transcript(user_text("do the thing"), assistant_text(line), name=tag)
+        reply = {"stop_hook_active": False, "last_assistant_message": line}
+        return {
+            "Stop": (STOP, reply),
+            "SubagentStop": (SUBAGENT_STOP, reply),
+            "handback": (
+                SUBAGENT_HANDBACK,
+                {
+                    "hook_event_name": "PreToolUse",
+                    "tool_name": "SubagentHandback",
+                    "tool_input": {"message": line},
+                    "agent_id": f"agent-{tag}",
+                },
+            ),
+            "batch": (
+                POST_TOOL_BATCH,
+                {
+                    "hook_event_name": "PostToolBatch",
+                    "session_id": f"session-{tag}",
+                    "transcript_path": transcript,
+                    "tool_calls": [{"tool_name": "Edit", "tool_input": {}, "tool_use_id": "e1"}],
+                },
+            ),
+        }
 
     def stop(self, message, *, delegate=False, **extra) -> dict | None:
         payload = {"stop_hook_active": False, "last_assistant_message": message, **extra}
@@ -165,36 +196,9 @@ class AClauseEndingOnARetiredMarkDrawsNothing(HookCase):
     RETIRED_TOKENS = ("[^?]", "[!?]")
 
     def test_none_of_the_four_hooks_acts_on_it(self) -> None:
-        write_batch = [{"tool_name": "Edit", "tool_input": {}, "tool_use_id": "e1"}]
         for index, token in enumerate(self.RETIRED_TOKENS):
             line = f"The rollout can wait for the next release {token}."
-            transcript = self.transcript(user_text("do the thing"), assistant_text(line))
-            payloads = {
-                "Stop": (STOP, {"stop_hook_active": False, "last_assistant_message": line}),
-                "SubagentStop": (
-                    SUBAGENT_STOP,
-                    {"stop_hook_active": False, "last_assistant_message": line},
-                ),
-                "handback": (
-                    SUBAGENT_HANDBACK,
-                    {
-                        "hook_event_name": "PreToolUse",
-                        "tool_name": "SubagentHandback",
-                        "tool_input": {"message": line},
-                        "agent_id": f"agent-{index}",
-                    },
-                ),
-                "batch": (
-                    POST_TOOL_BATCH,
-                    {
-                        "hook_event_name": "PostToolBatch",
-                        "session_id": f"session-{index}",
-                        "transcript_path": transcript,
-                        "tool_calls": write_batch,
-                    },
-                ),
-            }
-            for hook, (script, payload) in payloads.items():
+            for hook, (script, payload) in self.enforcement_runs(line, f"retired-{index}").items():
                 with self.subTest(hook=hook, token=token):
                     result = self.run_pass(payload, script)
                     assert result is None, f"the {hook} hook acted on {token}: {result}"

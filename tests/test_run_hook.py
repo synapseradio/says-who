@@ -42,8 +42,14 @@ ENFORCE_VARIABLE = "CLAUDE_PLUGIN_OPTION_ENFORCE"
 OFF_SPELLINGS = ("false", "0", "No", "  OFF  ", "\tFalse\n")
 ON_READINGS = ("", "   ", "on", "true", "1", "maybe", "disabled", "offf")
 
+
+
+def event_payload(event: str, **extra) -> str:
+    return json.dumps({"hook_event_name": event, **extra})
+
+
 UNRECOGNIZED_PAYLOADS = (
-    ("an unknown event", json.dumps({"hook_event_name": "UserPromptSubmit"})),
+    ("an unknown event", event_payload("UserPromptSubmit")),
     ("no event name", json.dumps({"session_id": "abc"})),
     ("text that is not JSON", "this is not json"),
     ("a truncated payload", '{"hook_event_name": "Stop", '),
@@ -190,7 +196,7 @@ class WorldTestCase(unittest.TestCase):
 
 class WithAUsablePython3TheGuardRunsTheHook(WorldTestCase):
     def test_the_hook_gets_the_payload_and_its_output_comes_back_untouched(self) -> None:
-        payload = json.dumps({"hook_event_name": "SessionStart", "note": "two  spaces"})
+        payload = event_payload("SessionStart", note="two  spaces")
 
         def linux_with(version_line: str) -> Situation:
             return lambda world: world.python3(version_line)
@@ -281,7 +287,7 @@ class WithoutAUsablePython3TheGuardReportsInsteadOfRunningTheHook(GuardReportCas
                 with self.subTest(situation=label, event=event):
                     world = self.new_world(situation)
 
-                    result = world.run_guard(json.dumps({"hook_event_name": event}))
+                    result = world.run_guard(event_payload(event))
 
                     self.assert_form_for(result, event)
 
@@ -290,7 +296,7 @@ class WithoutAUsablePython3TheGuardReportsInsteadOfRunningTheHook(GuardReportCas
             for event in STOP_EVENTS:
                 with self.subTest(situation=label, event=event):
                     world = self.new_world(situation)
-                    payload = json.dumps({"hook_event_name": event, "stop_hook_active": True})
+                    payload = event_payload(event, stop_hook_active=True)
 
                     result = world.run_guard(payload)
 
@@ -315,16 +321,16 @@ class WithoutAUsablePython3TheGuardReportsInsteadOfRunningTheHook(GuardReportCas
         """
         world = self.new_world(apple_stub_without_developer_tools)
 
-        result = world.run_guard(json.dumps({"hook_event_name": "SessionStart"}))
+        result = world.run_guard(event_payload("SessionStart"))
 
         self.reported_text(result)
         assert not world.python_runs.exists(), "the Apple python3 was run"
 
     def test_nothing_is_written_downloaded_or_installed(self) -> None:
         payloads = (
-            json.dumps({"hook_event_name": "SessionStart"}),
-            json.dumps({"hook_event_name": "Stop"}),
-            json.dumps({"hook_event_name": "Stop", "stop_hook_active": True}),
+            event_payload("SessionStart"),
+            event_payload("Stop"),
+            event_payload("Stop", stop_hook_active=True),
             "this is not json",
         )
         for label, situation in NOT_FOUND:
@@ -351,9 +357,6 @@ def is_valid_json(text: str) -> bool:
 
 class WithoutAUsablePython3TheGuardFollowsTheEnforceSetting(GuardReportCase):
     def test_enforcement_events_with_a_valid_json_payload_draw_no_output(self) -> None:
-        def event_only(event: str) -> str:
-            return json.dumps({"hook_event_name": event})
-
         def every_kind_of_value(event: str) -> str:
             return json.dumps(
                 {
@@ -365,7 +368,7 @@ class WithoutAUsablePython3TheGuardFollowsTheEnforceSetting(GuardReportCase):
                 indent=2,
             )
 
-        shapes = (("only the event name", event_only), ("every kind of value, nested", every_kind_of_value))
+        shapes = (("only the event name", event_payload), ("every kind of value, nested", every_kind_of_value))
         settings = [(label, situation, "off") for label, situation in NOT_FOUND]
         settings += [("no python3 on PATH", no_python3_on_the_path, value) for value in OFF_SPELLINGS]
         for label, situation, value in settings:
@@ -381,7 +384,7 @@ class WithoutAUsablePython3TheGuardFollowsTheEnforceSetting(GuardReportCase):
             for value in ("off", *OFF_SPELLINGS):
                 for event in DELIVERY_EVENTS:
                     with self.subTest(situation=label, enforce=value, event=event):
-                        result = self.run_with_enforce(situation, value, json.dumps({"hook_event_name": event}))
+                        result = self.run_with_enforce(situation, value, event_payload(event))
 
                         self.assert_form_for(result, event)
 
@@ -410,7 +413,7 @@ class WithoutAUsablePython3TheGuardFollowsTheEnforceSetting(GuardReportCase):
             for event in ALL_EVENTS:
                 with self.subTest(enforce=value, event=event):
                     result = self.run_with_enforce(
-                        no_python3_on_the_path, value, json.dumps({"hook_event_name": event})
+                        no_python3_on_the_path, value, event_payload(event)
                     )
 
                     self.assert_form_for(result, event)

@@ -14,19 +14,7 @@ from __future__ import annotations
 import unittest
 from pathlib import Path
 
-from support import (
-    POST_TOOL_BATCH,
-    SESSION_START,
-    STOP,
-    SUBAGENT_HANDBACK,
-    SUBAGENT_START,
-    SUBAGENT_STOP,
-    assistant_text,
-    hook_output,
-    required,
-    run_hook,
-    user_text,
-)
+from support import SESSION_START, SUBAGENT_START, required
 from test_verify_marks import HookCase
 
 from says_who.delivery import rule_text
@@ -45,46 +33,13 @@ class EnforceCase(HookCase):
             env[OPTION] = value
         return env
 
-    def enforcement_runs(self, tag: str) -> dict[str, tuple[Path, dict]]:
-        """A payload per enforcement hook that draws output with the option on.
-
-        `tag` keeps each run's agent and session distinct, so that no run meets
-        a per-turn block limit or a line already shown in an earlier one.
-        """
-        transcript = self.transcript(user_text("do the thing"), assistant_text(MARKED), name=tag)
-        reply = {"stop_hook_active": False, "last_assistant_message": MARKED}
-        return {
-            "Stop": (STOP, reply),
-            "SubagentStop": (SUBAGENT_STOP, reply),
-            "handback": (
-                SUBAGENT_HANDBACK,
-                {
-                    "hook_event_name": "PreToolUse",
-                    "tool_name": "SubagentHandback",
-                    "tool_input": {"message": MARKED},
-                    "agent_id": f"agent-{tag}",
-                },
-            ),
-            "batch": (
-                POST_TOOL_BATCH,
-                {
-                    "hook_event_name": "PostToolBatch",
-                    "session_id": f"session-{tag}",
-                    "transcript_path": transcript,
-                    "tool_calls": [{"tool_name": "Edit", "tool_input": {}, "tool_use_id": "e1"}],
-                },
-            ),
-        }
-
     def run_with(self, value: str | None, script: Path, payload: dict) -> dict | None:
-        code, out, err = run_hook(payload, env=self.environment(value), script=script)
-        assert code == 0, err
-        return hook_output(out)
+        return self.run_pass(payload, script, env=self.environment(value))
 
 
 class WithEnforceOffNoEnforcementHookActs(EnforceCase):
     def test_each_enforcement_hook_stays_silent_and_exits_clean(self) -> None:
-        for hook, (script, payload) in self.enforcement_runs("off").items():
+        for hook, (script, payload) in self.enforcement_runs(MARKED, "off").items():
             with self.subTest(hook=hook):
                 result = self.run_with("false", script, payload)
                 assert result is None, f"the {hook} hook acted with enforce off: {result}"
@@ -110,7 +65,7 @@ class WithEnforceOffTheRulesAreStillDelivered(EnforceCase):
 class WithEnforceUnsetEmptyOrTrueEveryEnforcementHookActs(EnforceCase):
     def test_a_marked_claim_is_still_caught_by_each_hook(self) -> None:
         for index, value in enumerate(ON_VALUES):
-            for hook, (script, payload) in self.enforcement_runs(f"on-{index}").items():
+            for hook, (script, payload) in self.enforcement_runs(MARKED, f"on-{index}").items():
                 with self.subTest(enforce=value, hook=hook):
                     result = required(self.run_with(value, script, payload))
                     if hook in ("Stop", "SubagentStop"):

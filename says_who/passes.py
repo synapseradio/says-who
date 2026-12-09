@@ -52,9 +52,9 @@ BLOCK_CAP = 2
 UNRECORDED_CAP = 1
 
 
-def flat(*groups) -> list[str]:
-    """Every line of every group, in order."""
-    return [line for group in groups for lines in group.values() for line in lines]
+def flat(group) -> list[str]:
+    """Every line of the group, in order."""
+    return [line for lines in group.values() for line in lines]
 
 
 def opens_on(reply, standing_lines, marked) -> bool:
@@ -104,10 +104,6 @@ class Findings:
     @property
     def owed(self) -> bool:
         return bool(self.fresh or self.standing)
-
-    @property
-    def newly(self) -> list[str]:
-        return flat(self.fresh)
 
 
 def open_turn(payload, again) -> Turn:
@@ -167,12 +163,12 @@ def assess(turn, reply, lines_by_mark) -> Findings:
 
 def record(turn, found) -> bool:
     """Write the turn's record after a pass, reporting whether it holds the pass's blocks."""
-    if found.newly or found.owed:
+    if found.owed:
         if turn.recordable or prepare(turn.directory):
             return write_turn(
                 turn.path,
-                sorted(turn.sent | {fingerprint(line) for line in found.newly}),
-                turn.issued + int(found.owed and not turn.capped),
+                sorted(turn.sent | {fingerprint(line) for line in flat(found.fresh)}),
+                turn.issued + int(not turn.capped),
             )
         return False
     if not turn.again:

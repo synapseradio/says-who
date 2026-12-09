@@ -39,13 +39,12 @@ def run_handback(payload) -> None:
     found = findings_for(message, turn)
     counted = record(turn, found)
 
-    event = "PreToolUse"
     if found.owed:
         denying = not turn.capped and counted
         text = message_for(Mode.BLOCK if denying else Mode.CAPPED, found, True)
         if denying:
             emit(deny(text))
-        emit(context(event, text))
+        emit(context("PreToolUse", text))
     sys.exit(0)
 
 
