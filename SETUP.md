@@ -2,7 +2,7 @@
 
 Install says-who for a person by running the commands below in order. After each command, compare its output with the text given here. If the output differs, stop, and tell the person which step failed and what it printed.
 
-Some steps happen inside the person's Claude Code session, which you cannot type into. Hand those steps to the person.
+Restarting Claude Code is the person's step, since you cannot restart their session. Each place that needs it says so.
 
 ## 1. Check the requirements
 
@@ -22,7 +22,7 @@ Some steps happen inside the person's Claude Code session, which you cannot type
 
    The output must show `Python 3.9` or a later version. The hooks run on this `python3`, and the plugin installs no Python of its own.
 
-   If `python3` is missing or older, or the macOS check above failed, the plugin still installs, but its hooks run no checks and say so in each session. Tell the person, ask whether to continue, and name the fix: a `python3` of 3.9 or later on the `PATH`, or on a Mac, Apple's Command Line Tools.
+   If `python3` is missing or older, or the macOS check above failed, the plugin still installs, but its hooks deliver no rule text and run no checks, and say so in each session. Tell the person, ask whether to continue, and name the fix: a `python3` of 3.9 or later on the `PATH`, or on a Mac, Apple's Command Line Tools.
 
 ## 2. Install
 
@@ -48,7 +48,13 @@ Some steps happen inside the person's Claude Code session, which you cannot type
 
    The output ends with `Successfully installed plugin: says-who@says-who (scope: user)`. On a repeat run it says `is already installed`, which is not an error.
 
-## 3. Check the install
+   The `enforce` setting starts on. Where the person wants the marks without the hooks acting on them, run this command in its place:
+
+   ```sh
+   claude plugin install says-who@says-who --config enforce=false
+   ```
+
+## 3. Confirm the plugin is active
 
 1. Run `claude plugin list`.
 
@@ -60,13 +66,24 @@ Some steps happen inside the person's Claude Code session, which you cannot type
 
 ## 4. Hand over to the person
 
-Tell the person which checks passed, then ask them to:
-
-1. Run `/reload-plugins` in the open session, or restart Claude Code.
-2. Run `/hooks`, and look for the says-who hooks in its list.
+Tell the person which checks passed, then ask them to restart Claude Code, or run `/reload-plugins` in the open session. The plugin acts from the next session start.
 
 The commands above write every setting the plugin needs, so edit no settings file by hand.
 
-## Turn it off
+## Turn enforcement off
 
-Run `claude plugin disable says-who@says-who`. The output ends with `Successfully disabled plugin: says-who (scope: user)`. Then ask the person to reload, as in section 4.
+With `enforce` off, Claude still marks unsourced statements, and no hook blocks a reply or sends a message. [CONFIGURATION.md](CONFIGURATION.md) describes the setting.
+
+For a plugin already installed, run these commands in order:
+
+1. Run `claude plugin uninstall says-who@says-who`.
+2. Run `claude plugin install says-who@says-who --config enforce=false`.
+3. Ask the person to restart Claude Code, which applies the change.
+
+The person can instead change the setting through `/plugin configure` inside Claude Code, then restart it.
+
+To turn enforcement on again, run the same steps with `--config enforce=true`.
+
+## Turn the plugin off
+
+Run `claude plugin disable says-who@says-who`. The output ends with `Successfully disabled plugin: says-who (scope: user)`. Then ask the person to restart Claude Code. `claude plugin enable says-who@says-who` turns it back on.

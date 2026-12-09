@@ -1,77 +1,90 @@
 # says-who
 
-says-who gives you replies from Claude Code where you can see what Claude checked and what it is still guessing. Each statement Claude has not checked carries a small mark, and before a reply reaches you, Claude checks the statement, cuts it, or moves it to the top where you meet it first.
+says-who is a Claude Code plugin for two problems:
+
+- **You cannot tell which of Claude's statements are assumptions.** With the plugin, Claude puts a small mark after each statement it has no source for, so a guess looks different from a finding.
+- **You want replies whose statements carry their sources.** With the plugin's checks on, a reply that still holds a mark goes back to Claude before it reaches you. Claude then finds the source and puts it beside the statement, narrows the statement to what the source backs, or removes it.
 
 It suits anyone who acts on what Claude tells them: a diagnosis, an answer from research, a review of a change.
 
-> **An AI agent installing this plugin for someone?** Follow [SETUP.md](SETUP.md). It gives each command with its expected output, and names the steps to hand to the person.
-
-## What you get
-
-- **Sources beside findings.** A statement Claude checked comes with where it found the answer, such as the file and line it read.
-- **Guesses in plain sight.** A statement Claude has not confirmed carries a mark, so you can tell a guess from a finding.
-- **Open questions up front.** Whatever Claude could not settle sits at the top of the reply, ahead of everything else.
-- **Your decisions stay yours.** A choice only you can make comes to you as a question.
-- **Helpers held to the same standard.** Claude can hand part of a task to a helper agent, a second Claude it starts. Each helper gets the same instructions, and its report is checked before it comes back, whether the helper ends with a closing message or hands the report back through Claude Code's handback tool.
+> **An AI agent installing this plugin for someone?** Follow [SETUP.md](SETUP.md). It gives each command in order with its expected output.
 
 ## What a reply looks like
 
 | | The same lines |
 | --- | --- |
 | Without the plugin | My guess is the editor builds these files without that config. That would drop the Node types, which matches the errors. |
-| With the plugin, before checking | The editor builds these files without that config [?]. That drops the Node types [?], which matches the errors [?]. |
+| With the plugin, as first written | The editor builds these files without that config [?]. That drops the Node types [?], which matches the errors [?]. |
 
-Claude then works through the marks. A statement it confirms gets its source beside it. A statement it cannot confirm is narrowed to what it found, or cut.
+The rewritten reply puts a source, such as a file and line, where each mark stood, or narrows or removes the statement. A statement Claude could not check by any route stays marked at the top of the reply, with the routes it tried, so you meet it first.
 
 ## The marks
 
-| Mark | What it tells you | What happens to it |
+| Mark | Name | What it tells you |
 | --- | --- | --- |
-| `[?]` | Claude has no source for this statement. | Claude looks for one. |
-| `[.?]` | Claude got this from someone else, such as a tool, a person, or a helper agent, without a source. | Claude checks it. |
-| `[^?]` | This is a decision for whoever handed Claude the task. | Claude asks you, or a helper agent passes it to the Claude that started it. |
-| `[!?]` | Only a person can make this decision. | It reaches you as a question. |
+| `[?]` | the unsourced mark | Claude reasoned its way to this statement and has no source for it. |
+| `[.?]` | the secondhand mark | The statement reached Claude without a source, such as from a prompt or a helper agent's report. |
+
+A helper agent is a second Claude that Claude starts to do part of a task. Each one gets the same instructions and the same checks.
 
 ## How it works
 
-Claude receives a short set of instructions at the start of every session and every helper agent. Before a reply reaches you, the plugin reads it. While the reply still holds a mark, it goes back to Claude with each line to fix. A mark Claude cannot clear may stay, at the top of the reply. Between steps of a task, Claude is reminded of each unchecked statement before it builds on one.
+The plugin works in three phases: Claude lays marks while it writes, the plugin's hooks detect them, and Claude resolves them while the hooks check again.
+
+```mermaid
+flowchart TD
+    A["1. Lay: Claude writes a reply and marks each unsourced statement"] --> B{"2. Detect: hooks scan the reply. Is a mark unsettled?"}
+    B -- no --> E["Reply reaches the reader"]
+    B -- yes --> C{"Fewer than 2 blocks this turn?"}
+    C -- yes --> D["Hook blocks the reply and sends how to resolve each mark"]
+    D --> F["3. Resolve: Claude rewrites the whole reply, each mark replaced by a source, a narrower statement, or a removal"]
+    F --> B
+    C -- no --> G["Hook sends its findings as a notice that does not block, and the reply stands"]
+    G --> E
+```
+
+The diagram shows the loop between the hooks and Claude, bounded by the block limit. In words:
+
+1. **Lay.** At the start of every session and every helper agent, Claude receives the rule text, [rule-text/says-who.md](rule-text/says-who.md). It teaches which statements take a mark and which mark. Claude marks statements as it writes.
+2. **Detect.** When Claude finishes a reply, or a helper agent finishes its report, a hook scans it for marks. Mid-turn, after a batch of tool calls that edits a file, starts a helper, or sends a message, a hook lists the marked lines written so far without blocking.
+3. **Resolve.** A hook that finds a mark blocks the reply and sends Claude the marked lines with what to do about each: check the claim, then give the line its source, narrow it, or remove it. Claude's next response is the whole reply again. The hooks check that response, and the loop repeats until every mark is settled or the turn has drawn 2 blocks. A mark is settled when it is gone, or when the rewritten reply opens on it because every route to its source failed. After the second block, the hook sends its findings as a notice and the reply stands.
 
 The checks run on your computer, read the session's conversation there, and call no AI model. To show each line only once, the plugin keeps a fingerprint of each line it has shown, never the text. [CONFIGURATION.md](CONFIGURATION.md) says where that record lives.
 
+## Two modes
+
+The `enforce` setting, on by default, chooses whether the hooks act on the marks.
+
+```mermaid
+flowchart LR
+    S["Session or helper agent starts"] --> R["Rule text delivered: Claude marks unsourced statements"]
+    R --> Q{"enforce setting"}
+    Q -- "on (default)" --> ON["Hooks block a reply that carries a mark and send how to resolve it"]
+    Q -- off --> OFF["No hook reads or acts on marks; they stay in the reply for you to see"]
+```
+
+The diagram shows that the rule text reaches Claude in both modes, and only the hooks' part changes. In words:
+
+| `enforce` | Claude marks statements | Hooks block and send how to resolve |
+| --- | --- | --- |
+| on (default) | yes | yes |
+| off | yes | no |
+
+With `enforce` off you still see which statements are assumptions, and the replies come back in one pass. [SETUP.md](SETUP.md#turn-enforcement-off) gives the commands to turn it off, and [CONFIGURATION.md](CONFIGURATION.md) describes the setting.
+
 ## Good to know
 
-- **Checking takes extra time.** A reply can go back up to two times in a turn, and each rewrite is one more response from Claude. After the second, the plugin shows its findings to you and to Claude without sending the reply back.
+- **Checking takes extra time.** With `enforce` on, a reply can go back up to two times in a turn, and each rewrite is one more response from Claude.
 - **A mark in code formatting is no claim.** When Claude writes a mark between backticks to talk about it, or right after the mark's name, the hooks leave the line alone.
-- **The check reads marks only.** It cannot see a guess written as plain fact or in words such as "probably"; the instructions ask Claude to mark those, and no check backs that up.
-- **It runs on the Python already on your computer.** The hooks need a `python3` of version 3.9 or later on your `PATH`, and the plugin installs and downloads nothing. A Mac has one once Apple's Command Line Tools are installed; without them, the Mac counts as having none. Where no usable `python3` is found, the plugin runs without instructions or checks and tells you so.
+- **The check reads marks only.** It cannot see a guess written as plain fact or in words such as "probably". The rule text asks Claude to mark those, and no check backs that up.
+- **It runs on the Python already on your computer.** The hooks need a `python3` of version 3.9 or later on your `PATH`, and the plugin installs and downloads nothing. A Mac has one once Apple's Command Line Tools are installed; without them, the Mac counts as having none. Where no usable `python3` is found, the plugin runs without rule text or checks and tells you so.
 
 ## Install
 
-The plugin needs Claude Code 2.1.268 or later.
-
-```sh
-claude plugin marketplace add synapseradio/says-who
-claude plugin install says-who@says-who
-```
-
-The first command adds this repository as a source of plugins, called a marketplace, named `says-who`. The second installs the plugin from it. Then run `/reload-plugins` in an open session, or restart Claude Code.
-
-If the first command fails with an SSH error, run it again as:
-
-```sh
-CLAUDE_CODE_PLUGIN_PREFER_HTTPS=1 claude plugin marketplace add synapseradio/says-who
-```
-
-## Turn it off
-
-```sh
-claude plugin disable says-who@says-who
-```
-
-Then reload, as after installing. `claude plugin enable says-who@says-who` turns the plugin back on, and `claude plugin uninstall says-who@says-who` removes it.
+The plugin needs Claude Code 2.1.268 or later. [SETUP.md](SETUP.md) gives the install as numbered steps, with each command, its expected output, how to confirm the plugin is active, and how to turn `enforce` off or the plugin off.
 
 ## More detail
 
 - [DESIGN.md](DESIGN.md): how the checks work and why.
-- [CONFIGURATION.md](CONFIGURATION.md): where the plugin keeps its record, and the setting that moves it.
+- [CONFIGURATION.md](CONFIGURATION.md): the `enforce` setting, and where the plugin keeps its record.
 - [rule-text/says-who.md](rule-text/says-who.md): the instructions Claude receives, word for word.

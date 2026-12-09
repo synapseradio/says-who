@@ -1,6 +1,19 @@
 # Configure says-who
 
-One setting configures the plugin: the environment variable `SAYS_WHO_STATE_DIR`, which names the directory where the hooks keep their record.
+Two settings configure the plugin: the plugin option `enforce`, which switches the blocking hooks on or off, and the environment variable `SAYS_WHO_STATE_DIR`, which names the directory where the hooks keep their record.
+
+## Turn enforcement off
+
+The `enforce` option defaults to on.
+
+| Setting | Effect |
+| --- | --- |
+| on | The rule text still reaches the model, and the hooks block a reply or a subagent report that carries a mark `[?]` or `[.?]`, sending back how to resolve it. |
+| off | The rule text still reaches the model, which still marks claims that lack a source. No hook blocks or sends a message, and none reads the record. |
+
+Set it through `/plugin configure` inside Claude Code, or at install with `claude plugin install --config enforce=false`. Restart Claude Code to apply a change. The `userConfig` mechanism that carries the option needs Claude Code 2.1.83 or later.
+
+Claude Code passes the option to each hook as `CLAUDE_PLUGIN_OPTION_ENFORCE`. A value of `false`, `0`, `no`, or `off`, in any letter case, turns enforcement off. An unset, empty, or other value leaves it on.
 
 ## The record
 

@@ -13,7 +13,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from says_who.hookio import emit, read_payload
-from says_who.messages import Mode, build_findings
+from says_who.messages import Mode
+from says_who.mode import enforcing
 from says_who.output import context, deny
 from says_who.passes import findings_for, message_for, open_turn, record
 
@@ -35,7 +36,7 @@ def run_handback(payload) -> None:
     if not isinstance(message, str):
         sys.exit(0)
     turn = open_turn(payload, None)
-    found = findings_for(message, turn, delegate=True)
+    found = findings_for(message, turn)
     counted = record(turn, found)
 
     event = "PreToolUse"
@@ -45,12 +46,12 @@ def run_handback(payload) -> None:
         if denying:
             emit(deny(text))
         emit(context(event, text))
-    if found.relay:
-        emit(context(event, build_findings(Mode.NOTICE, {}, found.relay, True)))
     sys.exit(0)
 
 
 def main() -> None:
+    if not enforcing():
+        sys.exit(0)
     run_handback(read_payload())
 
 

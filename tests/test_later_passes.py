@@ -20,7 +20,6 @@ from support import (
 
 FIRST = "The parser keeps three tests [?]."
 SECOND = "The vendor said the flag is gone [.?]."
-CALLER = "I read the request as covering staging only [^?]."
 MENTION = "The unsourced mark, `[?]`, ends a clause nobody sourced."
 PROSE = "Here is what I found."
 # The harness overrides a turn's next block after eight consecutive
@@ -72,7 +71,7 @@ class HookCase(unittest.TestCase):
 
 class EveryOutputReachesTheModel(HookCase):
     def test_every_stop_and_subagent_stop_output_carries_a_field_the_model_reads(self) -> None:
-        messages = (FIRST, f"{PROSE}\n{FIRST}", MENTION, CALLER, f"{FIRST}\n{CALLER}")
+        messages = (FIRST, f"{PROSE}\n{FIRST}", MENTION)
         for delegate in (False, True):
             for message in messages:
                 for again in (False, True):
@@ -127,19 +126,6 @@ class ALaterPassAfterABlock(HookCase):
                 )
                 return
         self.fail("every pass blocked, so the turn runs until the harness ends it")
-
-
-class ADelegateLaterPass(HookCase):
-    def test_a_relayed_mark_is_sent_once_and_without_a_block(self) -> None:
-        self.stop(FIRST, again=False, key="agent-one", delegate=True)
-        result = required(
-            self.stop(f"{FIRST}\n{CALLER}", again=True, key="agent-one", delegate=True)
-        )
-        assert "decision" not in result, "a delegate cannot settle its caller's question"
-        assert CALLER in result["hookSpecificOutput"]["additionalContext"]
-        assert self.stop(CALLER, again=True, key="agent-one", delegate=True) is None, (
-            "a relay line sent twice runs the delegate around the harness's limit"
-        )
 
 
 if __name__ == "__main__":

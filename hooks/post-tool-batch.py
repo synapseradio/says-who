@@ -26,6 +26,7 @@ from says_who.ledger import (
     write_reported,
 )
 from says_who.messages import build_context
+from says_who.mode import enforcing
 from says_who.output import context
 from says_who.passes import flat
 from says_who.scan import batch_transcript, last_turn_text, marked_lines
@@ -71,6 +72,8 @@ def run_batch(payload) -> None:
 
 
 def main() -> None:
+    if not enforcing():
+        sys.exit(0)
     run_batch(read_payload())
 
 

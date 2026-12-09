@@ -5,9 +5,8 @@
 Each test drives the entrypoint through stdin the way the harness does, with
 every fixture built in a temporary directory under an isolated environment.
 The stories come from README.md: the Stop hook sends back a reply ending on a
-mark, the SubagentStop hook leaves the caller's mark and the standing question
-for the delegate to carry up, and the PostToolBatch hook shows each marked
-line once per session and never blocks.
+mark, the SubagentStop hook does the same for a delegate's report, and the
+PostToolBatch hook shows each marked line once per session and never blocks.
 """
 
 from __future__ import annotations
@@ -31,9 +30,8 @@ from support import (
 )
 
 from says_who.ledger import fingerprint, state_path, write_turn
-from says_who.marks import MARK_CARRY, MARK_RESOLVE
 
-TOKENS = ("[?]", "[.?]", "[^?]", "[!?]")
+TOKENS = ("[?]", "[.?]")
 
 
 def tool_result() -> str:
@@ -163,27 +161,53 @@ class AMarkThatIsCodeOrTalkAboutAMarkDoesNotBlock(HookCase):
                     assert result is None, "a mark that is no claim drew output"
 
 
-class ADelegateReportCarriesRelayedMarksUp(HookCase):
-    CALLER = "I read the request as covering staging only [^?]."
-    PERSON = "Whether to ship behind a flag is unsettled [!?]."
+class AClauseEndingOnARetiredMarkDrawsNothing(HookCase):
+    RETIRED_TOKENS = ("[^?]", "[!?]")
 
-    def test_the_callers_mark_and_the_standing_question_do_not_block_and_are_listed(self) -> None:
-        for line in (self.CALLER, self.PERSON):
-            with self.subTest(line=line):
-                result = required(self.stop(line, delegate=True))
-                assert "decision" not in result, "a relayed mark must not stall the delegate"
-                specific = result["hookSpecificOutput"]
-                assert specific["hookEventName"] == "SubagentStop"
-                assert line in specific["additionalContext"]
+    def test_none_of_the_four_hooks_acts_on_it(self) -> None:
+        write_batch = [{"tool_name": "Edit", "tool_input": {}, "tool_use_id": "e1"}]
+        for index, token in enumerate(self.RETIRED_TOKENS):
+            line = f"The rollout can wait for the next release {token}."
+            transcript = self.transcript(user_text("do the thing"), assistant_text(line))
+            payloads = {
+                "Stop": (STOP, {"stop_hook_active": False, "last_assistant_message": line}),
+                "SubagentStop": (
+                    SUBAGENT_STOP,
+                    {"stop_hook_active": False, "last_assistant_message": line},
+                ),
+                "handback": (
+                    SUBAGENT_HANDBACK,
+                    {
+                        "hook_event_name": "PreToolUse",
+                        "tool_name": "SubagentHandback",
+                        "tool_input": {"message": line},
+                        "agent_id": f"agent-{index}",
+                    },
+                ),
+                "batch": (
+                    POST_TOOL_BATCH,
+                    {
+                        "hook_event_name": "PostToolBatch",
+                        "session_id": f"session-{index}",
+                        "transcript_path": transcript,
+                        "tool_calls": write_batch,
+                    },
+                ),
+            }
+            for hook, (script, payload) in payloads.items():
+                with self.subTest(hook=hook, token=token):
+                    result = self.run_pass(payload, script)
+                    assert result is None, f"the {hook} hook acted on {token}: {result}"
 
-    def test_a_mark_the_delegate_can_settle_blocks_and_the_relayed_marks_ride_along(self) -> None:
+
+class ADelegateReportIsSentBackLikeAReply(HookCase):
+    def test_a_mark_in_the_report_blocks_it_and_lists_its_line(self) -> None:
         settle = "The count is 12 [?]."
-        result = required(self.stop(f"{settle}\n{self.CALLER}\n{self.PERSON}", delegate=True))
+        result = required(self.stop(settle, delegate=True))
         assert result["decision"] == "block"
-        for line in (settle, self.CALLER, self.PERSON):
-            assert line in result["reason"]
+        assert settle in result["reason"]
 
-    def test_a_delegate_is_judged_on_its_own_transcript_and_not_the_sessions(self) -> None:
+    def test_a_mark_in_a_sibling_agents_work_is_not_held_against_the_delegate(self) -> None:
         session = self.transcript(
             user_text("earlier orchestrator turn"),
             assistant_text("A sibling agent's finding stands unverified [?]."),
@@ -204,7 +228,6 @@ class ADelegateReportCarriesRelayedMarksUp(HookCase):
 
 class AHandbackReportIsCheckedBeforeItIsDelivered(HookCase):
     MARKED = "The endpoint has no other callers [?]."
-    CALLER = "I read the request as covering staging only [^?]."
 
     def handback(self, message, *, key="agent-one") -> dict | None:
         payload = {
@@ -230,12 +253,6 @@ class AHandbackReportIsCheckedBeforeItIsDelivered(HookCase):
         specific = result["hookSpecificOutput"]
         assert "permissionDecision" not in specific, "a third denial strands the subagent"
         assert self.MARKED in specific["additionalContext"]
-
-    def test_a_report_whose_only_marks_relay_is_allowed_and_lists_them(self) -> None:
-        result = required(self.handback(self.CALLER))
-        specific = result["hookSpecificOutput"]
-        assert "permissionDecision" not in specific
-        assert self.CALLER in specific["additionalContext"]
 
 
 class ABatchShowsEachMarkedLineOnceAndNeverBlocks(HookCase):
@@ -291,28 +308,6 @@ class ABatchShowsEachMarkedLineOnceAndNeverBlocks(HookCase):
         main = self.context_of(self.batch(session))
         assert orchestrator in main, "a delegate's batch must not use up the main thread's lines"
         assert delegate not in main
-
-    def test_a_delegate_is_told_to_carry_the_callers_mark_where_the_main_thread_is_told_to_ask(
-        self,
-    ) -> None:
-        caller = "I read the request as covering staging only [^?]."
-        settle = "The route-table lists every region [?]."
-        subagents = self.root / "session" / "subagents"
-        subagents.mkdir(parents=True)
-        (subagents / "agent-two.jsonl").write_text(
-            "\n".join([user_text("do the route-table task"), assistant_text(f"{caller}\n{settle}")])
-            + "\n"
-        )
-        session = self.transcript(user_text("do the thing"), assistant_text(caller))
-
-        delegate = self.context_of(self.batch(session, agent_id="two"))
-        assert MARK_CARRY["[^?]"] in delegate, "a delegate cannot ask its caller mid-turn"
-        assert MARK_RESOLVE["[^?]"] not in delegate
-        assert MARK_RESOLVE["[?]"] in delegate, "a mark the delegate can settle is still resolved"
-
-        main = self.context_of(self.batch(session, "session-two"))
-        assert MARK_RESOLVE["[^?]"] in main
-        assert MARK_CARRY["[^?]"] not in main
 
     def test_a_line_the_turn_record_holds_is_not_sent_again(self) -> None:
         line = "The endpoint has no other callers [?]."

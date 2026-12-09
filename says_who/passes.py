@@ -29,7 +29,6 @@ from says_who.ledger import (
     unrecorded,
     write_turn,
 )
-from says_who.marks import RELAY_MARKS
 from says_who.messages import Mode, build_findings
 from says_who.output import block, context
 from says_who.scan import (
@@ -100,7 +99,6 @@ class Findings:
     """What a pass owes the model, split by the act each part asks."""
 
     fresh: dict[str, list[str]]
-    relay: dict[str, list[str]]
     standing: dict[str, list[str]]
 
     @property
@@ -109,7 +107,7 @@ class Findings:
 
     @property
     def newly(self) -> list[str]:
-        return flat(self.fresh, self.relay)
+        return flat(self.fresh)
 
 
 def open_turn(payload, again) -> Turn:
@@ -145,7 +143,7 @@ def open_turn(payload, again) -> Turn:
     return Turn(directory, path, recordable, again, frozenset(recorded), issued, cap)
 
 
-def assess(turn, reply, lines_by_mark, carried) -> Findings:
+def assess(turn, reply, lines_by_mark) -> Findings:
     """What `reply` still owes after the lines the turn already sent."""
     fresh = unrecorded(lines_by_mark, turn.sent)
     # A marked line already sent back for its check may stand, since the check
@@ -161,14 +159,10 @@ def assess(turn, reply, lines_by_mark, carried) -> Findings:
             for mark, lines in lines_by_mark.items()
             if (kept := [line for line in lines if line not in fresh.get(mark, [])])
         }
-        marked = set(flat(lines_by_mark, carried))
+        marked = set(flat(lines_by_mark))
         if not opens_on(reply, flat(listed), marked):
             standing = listed
-    return Findings(
-        fresh,
-        unrecorded(carried, turn.sent),
-        standing,
-    )
+    return Findings(fresh, standing)
 
 
 def record(turn, found) -> bool:
@@ -190,7 +184,6 @@ def findings_for(
     reply,
     turn,
     *,
-    delegate,
     texts=None,
     handed_back=frozenset(),
 ) -> Findings:
@@ -216,25 +209,11 @@ def findings_for(
                 ]
             )
         }
-    carried = split_relay(lines_by_mark, delegate)
-    return assess(turn, reply, lines_by_mark, carried)
+    return assess(turn, reply, lines_by_mark)
 
 
 def message_for(mode, found, delegate) -> str:
-    return build_findings(
-        mode,
-        found.fresh,
-        found.relay,
-        delegate,
-        found.standing,
-    )
-
-
-def split_relay(lines_by_mark, delegate) -> dict[str, list[str]]:
-    """The marks a delegate carries upward, taken out of `lines_by_mark`, as a second group."""
-    if not delegate:
-        return {}
-    return {token: lines_by_mark.pop(token) for token in RELAY_MARKS if token in lines_by_mark}
+    return build_findings(mode, found.fresh, delegate, found.standing)
 
 
 def stop_pass(payload, *, event: str, delegate: bool) -> None:
@@ -264,18 +243,11 @@ def stop_pass(payload, *, event: str, delegate: bool) -> None:
         texts = drafted + texts
         handed_back = frozenset(read_reported(state_path(state_dir(), state_key(payload))))
     turn = open_turn(payload, again)
-    found = findings_for(reply, turn, delegate=delegate, texts=texts, handed_back=handed_back)
+    found = findings_for(reply, turn, texts=texts, handed_back=handed_back)
     record(turn, found)
 
     if found.owed:
         mode = Mode.CAPPED if turn.capped else Mode.BLOCK
         message = message_for(mode, found, delegate)
         emit(context(event, message) if turn.capped else block(message))
-    # A relayed line is the caller's to settle, so it does not block.
-    # additionalContext still hands it to the model and continues it, the
-    # one way a Stop or SubagentStop hook has to do that without a block, per
-    # https://code.claude.com/docs/en/hooks. The record keeps a line it
-    # carried from going out twice.
-    if found.relay:
-        emit(context(event, build_findings(Mode.NOTICE, {}, found.relay, delegate)))
     sys.exit(0)

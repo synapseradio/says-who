@@ -1,7 +1,15 @@
 {
 	"name": "says-who",
-	"version": "1.0.0",
-	"description": "Blocks a reply or a delegate report, and flags an open turn, that carries an unverified epistemic mark, and hands back the step that resolves each. Teaches the marks and enforces them as one unit: install it and it works, with nothing to configure and nothing to write.",
+	"version": "2.0.0",
+	"description": "Delivers a rule text that has the model mark each claim lacking a source. With the enforce setting on, its hooks block a reply or a subagent report that carries a mark and send back how to resolve it.",
 	"license": "MIT",
-	"keywords": ["hooks", "verification", "epistemics", "evidence"]
+	"keywords": ["hooks", "verification", "epistemics", "evidence"],
+	"userConfig": {
+		"enforce": {
+			"type": "boolean",
+			"title": "Enforce marks with hooks",
+			"description": "On: hooks block a reply that carries a mark and send back how to resolve it. Off: the model still marks unsourced claims, and no hook acts on them.",
+			"default": true
+		}
+	}
 }

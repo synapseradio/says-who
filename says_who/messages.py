@@ -1,127 +1,121 @@
-"""The messages the hooks hand back when they find a mark.
-
-Every string here is read by an agent on a machine whose toolset this plugin
-cannot know, so no generated line names a tool. Each line phrases the act to
-perform rather than the call to make.
-"""
+"""The messages the hooks hand back when they find a mark, assembled from the parts in `templates`."""
 
 from enum import Enum
 
-from .marks import MARK_CARRY, MARK_RESOLVE, RELAY_MARKS
-
-# A group heading the marks cannot carry, since only the hook knows this pass
-# is a delegate's and that these lines reach no further from here.
-RELAY_HEADING = "Carry each one up in your report:"
-
-# The heading a later pass blocks under when a line already sent back once
-# still stands and the reply does not open on it.
-STANDING_HEADING = (
-    "Still marked after the verification pass. Resolve each line below where "
-    "a route to its check remains. Open your {verb} on each line whose every "
-    "route has failed: put each one ahead of every line that carries no mark, "
-    "with at most a heading or a label ending in a colon above them. Copy each "
-    'line without the leading "- " this notice adds to list it.'
-)
-
-# The heading a pass carries its findings under once the turn's blocks are
-# spent. The pass cannot block, so it states that the findings stand and
-# where the next reply starts.
-CAPPED_HEADING = (
-    "This turn's block limit is reached, so this notice does not block. The "
-    "findings below still stand. Open your next reply on them."
-)
-
-BLOCK_LEAD = (
-    "Your {verb} carries unchecked claims. Act on each group below, then "
-    "re-emit the whole {verb}, leaving every other sentence as it was.\n\n"
-)
-
-# A notice continues a delegate, and the delegate's last message is the only
-# report its caller receives, so the notice asks for the whole report again.
-DELEGATE_NOTICE_LEAD = (
-    "Act on each group below, then re-emit your whole report, leaving every "
-    "other sentence as it was.\n\n"
+from .marks import MARK_CARRY, MARK_NAMES, MARK_RESOLVE, MARKS
+from .templates import (
+    BLOCK_LIMIT_NOTICE,
+    FIRST_BLOCK,
+    LATER_BLOCK,
+    LATER_BLOCK_WITH_NEW_LINES,
+    LINE_BREAK,
+    MARK_LISTING,
+    MARKED_LINE,
+    MID_TURN_NOTICE,
+    PART_BREAK,
+    SUBAGENT_RESPONSE,
+    TOP_LEVEL_RESPONSE,
 )
 
 
-def _sections(lines_by_mark, instruction) -> str:
-    """One subsection per detected mark: the glyph, its act, then its lines.
-
-    Iterating the marks found rather than the vocabulary is what keeps a
-    reply carrying one mark from reading an instruction about another.
-    """
-    return "\n\n".join(
-        f"{mark}\n{instruction[mark]}\n" + "\n".join(f"- {line}" for line in lines)
+def _listings(lines_by_mark) -> str:
+    """One listing per detected mark: the token, its name, then its lines."""
+    return PART_BREAK.join(
+        MARK_LISTING.format(
+            token=mark,
+            mark_name=MARK_NAMES[mark],
+            marked_lines=LINE_BREAK.join(MARKED_LINE.format(marked_line=line) for line in lines),
+        )
         for mark, lines in lines_by_mark.items()
     )
 
 
+def _acts(act_by_mark, *groups) -> str:
+    """The act of each mark any group lists, in vocabulary order.
+
+    Reading the marks from the groups is what keeps a reply carrying one mark
+    from reading an instruction about another.
+    """
+    return PART_BREAK.join(
+        act_by_mark[mark].format(mark_name=MARK_NAMES[mark])
+        for mark in MARKS
+        if any(mark in group for group in groups)
+    )
+
+
+def _merged(*groups) -> dict:
+    """The groups as one, each mark's lines in group order."""
+    return {
+        mark: lines
+        for mark in MARKS
+        if (lines := [line for group in groups for line in group.get(mark, [])])
+    }
+
+
+def _message(parts, delegate, *groups, **listings) -> str:
+    """`parts` joined in order, each placeholder filled.
+
+    `groups` hold the lines the message lists, keyed by mark, and decide which
+    marks' acts it carries. `listings` fills the listing placeholders.
+    """
+    return PART_BREAK.join(parts).format(
+        response=SUBAGENT_RESPONSE if delegate else TOP_LEVEL_RESPONSE,
+        check_acts=_acts(MARK_RESOLVE, *groups),
+        stay_acts=_acts(MARK_CARRY, *groups),
+        **listings,
+    )
+
+
 class Mode(Enum):
-    """What a pass does with its findings: block on them, carry them past the cap, or report them."""
+    """What a pass does with its findings: block on them, or carry them past the cap."""
 
     BLOCK = "block"
     CAPPED = "capped"
-    NOTICE = "notice"
 
 
 def build_findings(
     mode,
     lines_by_mark,
-    carried=None,
     delegate=False,
     standing=None,
 ) -> str:
     """The message a Stop pass returns for what it found.
 
-    `mode` picks the lead and the act each group is read under. A block
-    asks the writer to resolve each group and re-emit; the capped mode
-    carries that same block message under CAPPED_HEADING; a notice reports
-    relayed lines with the carry act, since the pass that could resolve them
-    already ran.
+    `lines_by_mark` holds the lines found marked for the first time, keyed by
+    mark. `standing` holds the lines a block already sent back once, which a
+    later pass found still marked and not yet opened on, keyed by mark.
+    `delegate` picks the noun for what the writer sends next.
 
-    `lines_by_mark` holds the found lines keyed by mark. `carried` holds the
-    lines a delegate hands upward, keyed by mark, and is empty at top level,
-    where the caller is the user and every mark resolves here. Without it a
-    delegate's report whose only mark rides up produces no output at all, and
-    the question dies where it was written. `delegate` picks the noun for
-    what gets re-emitted. `standing` holds the lines a block already sent back once,
-    which a later pass found still marked and not yet opened on, keyed by
-    mark.
+    A capped pass lists both groups as one under BLOCK_LIMIT_NOTICE. A
+    blocking pass sends FIRST_BLOCK where nothing stands, and a LATER_BLOCK
+    message where lines stand.
     """
-    verb = "report" if delegate else "reply"
-    resolving = lines_by_mark and mode is not Mode.NOTICE
-    parts = [_sections(lines_by_mark, MARK_RESOLVE)] if resolving else []
-    if standing:
-        parts.append(STANDING_HEADING.format(verb=verb) + "\n\n" + _sections(standing, MARK_CARRY))
-    if carried:
-        parts.append(f"{RELAY_HEADING}\n\n" + _sections(carried, MARK_CARRY))
-    lead = {
-        Mode.BLOCK: BLOCK_LEAD,
-        Mode.CAPPED: f"{CAPPED_HEADING}\n\n{BLOCK_LEAD}",
-        Mode.NOTICE: DELEGATE_NOTICE_LEAD if delegate else "",
-    }[mode].format(verb=verb)
-    return lead + "\n\n".join(parts)
+    standing = standing or {}
+    if mode is Mode.CAPPED:
+        return _message(
+            BLOCK_LIMIT_NOTICE,
+            delegate,
+            lines_by_mark,
+            standing,
+            mark_listings=_listings(_merged(lines_by_mark, standing)),
+        )
+    if not standing:
+        return _message(FIRST_BLOCK, delegate, lines_by_mark, mark_listings=_listings(lines_by_mark))
+    return _message(
+        LATER_BLOCK_WITH_NEW_LINES if lines_by_mark else LATER_BLOCK,
+        delegate,
+        lines_by_mark,
+        standing,
+        standing_listings=_listings(standing),
+        new_listings=_listings(lines_by_mark),
+    )
 
 
 def build_context(lines_by_mark, delegate=False) -> str:
     """The additionalContext the batch pass hands back mid-turn.
 
-    A delegate reaches its caller only through its report, so with `delegate`
-    set each relaying mark rides up under RELAY_HEADING with its carry act, as
-    at SubagentStop, and every other mark keeps its resolve act.
-
-    Stated as a finding followed by its act, since additionalContext framed as
-    an out-of-band command can read as an injection, per
-    https://code.claude.com/docs/en/hooks
+    MID_TURN_NOTICE opens on a finding and follows it with its act, since
+    additionalContext framed as an out-of-band command can read as an
+    injection, per https://code.claude.com/docs/en/hooks
     """
-    carried = {
-        mark: lines for mark, lines in lines_by_mark.items() if delegate and mark in RELAY_MARKS
-    }
-    resolving = {mark: lines for mark, lines in lines_by_mark.items() if mark not in carried}
-    parts = [_sections(resolving, MARK_RESOLVE)] if resolving else []
-    if carried:
-        parts.append(f"{RELAY_HEADING}\n\n" + _sections(carried, MARK_CARRY))
-    return (
-        "Text written earlier in this turn carries unchecked claims. Act on each "
-        "group below before your next step.\n\n" + "\n\n".join(parts)
-    )
+    return _message(MID_TURN_NOTICE, delegate, lines_by_mark, mark_listings=_listings(lines_by_mark))
