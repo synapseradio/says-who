@@ -35,16 +35,20 @@ The plugin's own hooks, under `hooks/`, run on the `python3` already on the mach
 
 ## Check an installed copy by hand
 
-Feed a hook its input on stdin to check an installed copy without a session. In each command, replace `PLUGIN_DIR` with the `installPath` that `claude plugin list --json` prints for says-who, or with `readFromFolder` where that key is present.
+Feed a hook its input on stdin to check an installed copy without a session. First set `PLUGIN_DIR` to the `installPath` that `claude plugin list --json` prints for says-who, or to `readFromFolder` where that key is present:
 
 ```sh
-printf '%s' '{"hook_event_name":"SessionStart"}' | bash "PLUGIN_DIR/hooks/run-hook.sh" "PLUGIN_DIR/hooks/session-start.py"
+PLUGIN_DIR='<the path from claude plugin list --json>'
+```
+
+```sh
+printf '%s' '{"hook_event_name":"SessionStart"}' | bash "$PLUGIN_DIR/hooks/run-hook.sh" "$PLUGIN_DIR/hooks/session-start.py"
 ```
 
 It prints JSON that starts `{"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": "<!-- rule: says-who -->`.
 
 ```sh
-printf '%s' '{"stop_hook_active":false,"last_assistant_message":"Nobody else calls it [?]."}' | bash "PLUGIN_DIR/hooks/run-hook.sh" "PLUGIN_DIR/hooks/stop.py"
+printf '%s' '{"stop_hook_active":false,"last_assistant_message":"Nobody else calls it [?]."}' | bash "$PLUGIN_DIR/hooks/run-hook.sh" "$PLUGIN_DIR/hooks/stop.py"
 ```
 
 It prints JSON that starts `{"decision": "block"`. With the mark removed from `last_assistant_message`, it prints nothing and exits 0. With `CLAUDE_PLUGIN_OPTION_ENFORCE=false` set, it prints nothing either way.

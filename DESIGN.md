@@ -55,7 +55,7 @@ The two files can still drift apart, and both failures are quiet. A mark the rul
 
 ## Where text leaves a context
 
-The plugin checks mark tokens in the model's own text, and nothing else: `says_who/scan.py` finds each mark and each line that names a mark in words, and every hook pass acts on what it finds. Each context gets the rule text as it starts and a pass at each point where its text leaves.
+The plugin checks mark tokens in the model's own text, and nothing else: `says_who/scan.py` finds each mark and each line that names a mark in words, and every hook pass acts on what it finds.
 
 ```mermaid
 flowchart LR
@@ -151,7 +151,7 @@ From Claude Code v2.1.271, a subagent in auto mode delivers its report through a
 
 ### The records the passes keep
 
-A block continues the turn, and so does the harness's loop protection, so a record tells each pass how many blocks the turn has drawn and which lines went out. `says_who/passes.py` keeps the turn record in a file of its own beside the batch record: a fingerprint of every line sent to the model since the turn's first pass, and the blocks drawn. The count decides whether a pass blocks or lets the reply stand.
+A block continues the turn, and so does the harness's loop protection, so a record tells each pass how many blocks the turn has drawn and which lines went out. `says_who/passes.py` keeps the turn record in a file of its own beside the batch record: a fingerprint of every line sent to the model since the turn's first pass, and the blocks drawn. The count decides whether a pass blocks or lets the reply stand. `says_who/ledger.py` holds both records, the one of what the passes have reported and the one of what a turn has blocked.
 
 | Pass | Reads | Leaves out |
 | --- | --- | --- |
@@ -181,14 +181,14 @@ The scan finds a code span by the CommonMark rule: a run of backticks closes at 
 | `BLOCK_MESSAGE` | a Stop, SubagentStop or handback pass blocks on marked lines, on the first pass of a turn and on every later one |
 | `MID_TURN_NOTICE` | the PostToolBatch pass finds marked lines in the open turn |
 
-Each message states what the check found, lists each marked line under its mark's token and name, then gives the act. `says_who/messages.py` assembles the parts and fills `{response}` with "reply" for a top-level session and "report" for a subagent.
+Each message states what the check found, lists each marked line under its mark's token and name, then gives the act, since the harness warns that `additionalContext` framed as an out-of-band command can read as an injection. `says_who/messages.py` assembles the parts and fills `{response}` with "reply" for a top-level session and "report" for a subagent.
 
 - `BLOCK_MESSAGE` tells the model to look each claim up, put its source where the mark stood, cut a claim no source backs, and send the reply or report again with every cut and change unmentioned. No check looks at where a marked line sits in the reply.
 - `MID_TURN_NOTICE` says the response that ends the turn states each listed claim with its source beside it, or leaves it out.
 
-Two constraints govern every generated string. The output is read by an agent on a machine whose toolset this plugin cannot know, so no generated line names a tool, and every line phrases the act to perform rather than the call to make. Each message gives what it found before what to do, since the harness warns that `additionalContext` framed as an out-of-band command can read as an injection.
+One constraint governs every generated string. The output is read by an agent on a machine whose toolset this plugin cannot know, so no generated line names a tool, and every line phrases the act to perform rather than the call to make.
 
-`systemMessage` reaches the user alone, so it holds a separate short line, never the model's text. The model's text goes in `reason`, `permissionDecisionReason` or `additionalContext`. Every block, deny and notice carries one line for the user, so the user gets a line whenever the model gets a finding: `PERSON_SENT_BACK`, `PERSON_AT_LIMIT` or `PERSON_MID_TURN` in `says_who/templates.py`, built by `sent_back_line`, `at_limit_line` and `mid_turn_line` in `says_who/messages.py`. The rule delivery carries no `systemMessage`, and the guard's checks-off text goes in both fields.
+`systemMessage` reaches the user alone, so it holds a separate short line, never the model's text. The model's text goes in `reason`, `permissionDecisionReason` or `additionalContext`. Every block, deny and notice carries one line for the user, so the user gets a line whenever the model gets a finding: `PERSON_SENT_BACK`, `PERSON_AT_LIMIT` or `PERSON_MID_TURN` in `says_who/templates.py`, built by `sent_back_line`, `at_limit_line` and `mid_turn_line` in `says_who/messages.py`.
 
 ## The guard and its Python
 
@@ -206,12 +206,12 @@ bash "${CLAUDE_PLUGIN_ROOT}/hooks/run-hook.sh" "${CLAUDE_PLUGIN_ROOT}/hooks/<eve
 flowchart TD
     G["Guard: hooks/run-hook.sh starts with the event's hook file"] --> P1{"python3 on PATH?"}
     P1 -- no --> NONE
-    P1 -- yes --> P2{"python3 --version reports 3.9 or later?"}
-    P2 -- no --> NONE
-    P2 -- yes --> P3{"Resolves to /usr/bin/python3 on macOS?"}
-    P3 -- no --> RUN["Run the hook file under python3, stdin and stdout passed through untouched"]
-    P3 -- yes --> P4{"xcode-select -p exits 0?"}
-    P4 -- yes --> RUN
+    P1 -- yes --> P2{"Resolves to /usr/bin/python3 on macOS?"}
+    P2 -- yes --> P3{"xcode-select -p exits 0?"}
+    P3 -- no --> NONE
+    P2 -- no --> P4{"python3 --version reports 3.9 or later?"}
+    P3 -- yes --> P4
+    P4 -- yes --> RUN["Run the hook file under python3, stdin and stdout passed through untouched"]
     P4 -- no --> NONE["No usable python3: read hook_event_name from the payload"]
     NONE --> OUT["Exit 0, print one line on stderr, and print on stdout the JSON the event expects"]
 ```
@@ -219,9 +219,9 @@ flowchart TD
 The diagram shows how the guard decides whether a `python3` is usable, and what it does when none is. In words:
 
 1. **On `PATH`.** The guard looks for `python3` on `PATH`.
-2. **Version.** That `python3` is usable only if `python3 --version` reports 3.9 or later.
-3. **Command Line Tools.** On macOS, a `python3` resolving to `/usr/bin/python3` is usable only if `xcode-select -p` exits 0.
-4. **The macOS placeholder.** Without Apple's Command Line Tools, `/usr/bin/python3` is a placeholder that opens an "install the developer tools" dialog when run, and step 3 keeps the guard from ever running it.
+2. **Command Line Tools.** On macOS, a `python3` resolving to `/usr/bin/python3` is usable only if `xcode-select -p` exits 0.
+3. **The macOS placeholder.** Without Apple's Command Line Tools, `/usr/bin/python3` is a placeholder that opens an "install the developer tools" dialog when run, and step 2, which runs before any `python3` does, keeps the guard from ever running it.
+4. **Version.** That `python3` is usable only if `python3 --version` reports 3.9 or later.
 5. **Run.** With a usable `python3`, the guard runs the hook file under it, with stdin and stdout passed through untouched.
 6. **None usable.** No `python3` on `PATH`, one older than 3.9, or the macOS placeholder leaves no Python code to shape the output, so the guard shapes it.
 7. **Exit 0.** A non-zero exit shows the user a hook error and the model nothing (<https://code.claude.com/docs/en/hooks>). So the guard reads `hook_event_name`, exits 0, and prints one line on stderr and the JSON its event expects on stdout.
