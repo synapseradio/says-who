@@ -4,22 +4,22 @@ This page records which file owns each part of the says-who plugin and what each
 
 ## Overview
 
-The rule text and the verification hooks are one unit, and delivery is the half that produces the signal (`hooks/session-start.py`). Each context, a session or a subagent, runs apart from the others: only the writer knows what it saw, and a subagent's turns go to a transcript of its own (`says_who/scan.py`, `batch_transcript`). The hooks, the person, and a calling agent each see only the text that leaves a context, and a mark is how the writer's evidence status travels with that text.
-
-So every context gets the rule text at its start and a check where its text leaves: Stop toward the person, SubagentStop and the handback toward the caller, PostToolBatch after a write. With `enforce` off, the marks alone still show the person which statements are assumptions (README.md, "Two modes").
-
 A mark is a short token written at the end of a clause to say the claim in that clause has no source beside it. `[?]`, the unsourced mark, is for a claim the writer reasoned its way to; `[.?]`, the secondhand mark, is for a claim that arrived without a source.
+
+The plugin pairs rule text, which teaches the model when to lay a mark, with hooks that check for marks. Each context, a session or a subagent, runs apart from the others: only the writer knows what it saw, and a subagent's turns go to a transcript of its own (`says_who/scan.py`, `batch_transcript`). The hooks, the person, and a calling agent each see only the text that leaves a context, so a mark is how the writer's evidence status travels with that text.
+
+Every context therefore gets the rule text at its start and a check where its text leaves: Stop toward the person, SubagentStop and the handback toward the caller, PostToolBatch after a write. With `enforce` off, the marks alone still show the person which statements are assumptions (README.md, "Two modes").
 
 | Element | Owner files | What it does | Why it exists | Section |
 | --- | --- | --- | --- | --- |
 | Mark vocabulary | `says_who/marks.py` | Holds each mark's token, label and name as one tuple of records | Every other module reads the marks from here and writes none as a literal | [Who owns what](#who-owns-what) |
 | Rule text | `rule-text/says-who.md` | Teaches when to lay a mark and which one, sorting a claim by where its support sits | Only the writer knows what it saw, so only the writer can mark a claim stated flat | [Who owns what](#who-owns-what) |
 | Delivery hooks | `hooks/session-start.py`, `hooks/subagent-start.py`, `says_who/delivery.py` | Hand the rule text into each session and subagent as it starts | An agent never taught the marks writes none, and every pass over its text comes back empty | [Where text leaves a context](#where-text-leaves-a-context) |
-| Enforcement hooks | `hooks/stop.py`, `hooks/subagent-stop.py`, `hooks/subagent-handback.py`, `hooks/post-tool-batch.py` | Check text where it leaves a context, and block it, deny it, or send a notice | A reader outside the context sees only the text, and a mark is what the text shows of the writer's evidence | [What a pass decides](#what-a-pass-decides) |
 | Scan | `says_who/scan.py` | Finds each marked line, and each line naming a mark in words, in the model's own text | Whether a claim rests on evidence never shows in its wording, so the scan reads tokens alone | [What the scan counts as a claim](#what-the-scan-counts-as-a-claim) |
-| Messages | `says_who/templates.py`, `says_who/messages.py`, `says_who/output.py` | Tell the model what a pass found and what to do, and show the person one line | They own resolving, so the rule text stays the same whatever `enforce` holds | [The messages](#the-messages) |
+| Enforcement hooks | `hooks/stop.py`, `hooks/subagent-stop.py`, `hooks/subagent-handback.py`, `hooks/post-tool-batch.py` | Check text where it leaves a context, and block it, deny it, or send a notice | A reader outside the context sees only the text, and a mark is what the text shows of the writer's evidence | [What a pass decides](#what-a-pass-decides) |
 | `enforce` setting | `.claude-plugin/plugin.json`, `says_who/mode.py` | Switches the enforcement hooks on, the default, or off | With it off, the marks still show the person which statements are assumptions, and replies come back in one pass | [What a pass decides](#what-a-pass-decides) |
 | Turn and batch records | `says_who/passes.py`, `says_who/ledger.py` | Keep a fingerprint of each line sent to the model, and the blocks a turn has drawn | The count stops blocking short of the harness's limits, and the fingerprints keep a line from being sent twice | [The records the passes keep](#the-records-the-passes-keep) |
+| Messages | `says_who/templates.py`, `says_who/messages.py`, `says_who/output.py` | Tell the model what a pass found and what to do, and show the person one line | They own resolving, so the rule text stays the same whatever `enforce` holds | [The messages](#the-messages) |
 | Guard | `hooks/run-hook.sh` | Runs each hook, or answers for it when no usable `python3` is on `PATH` | A hook that fails shows the model nothing | [The guard](#the-guard) |
 
 ## Who owns what
@@ -55,7 +55,7 @@ The two files can still drift apart, and both failures are quiet. A mark the rul
 
 ## Where text leaves a context
 
-The plugin checks mark tokens in the model's own text, and nothing else: `says_who/scan.py` finds each mark and each line that names a mark in words, and every hook pass acts on what it finds.
+Each context opens with the rule text and is checked at each point where its text crosses to another reader.
 
 ```mermaid
 flowchart LR
@@ -74,7 +74,7 @@ flowchart LR
     S4 --> P["The person"]
 ```
 
-The diagram shows one session and one subagent, each opening with the rule text and checked at each point where its text crosses to another reader. In words:
+The diagram shows one session and one subagent. In words:
 
 1. **Start.** At SessionStart and at SubagentStart a delivery hook hands the rule text into the new context, whatever the `enforce` setting.
 2. **After a write batch.** The PostToolBatch pass lists each marked line written so far, with its acts. It runs only after a batch holding a write call: an edit, a file write, a spawn, or a message to another agent.
@@ -82,12 +82,6 @@ The diagram shows one session and one subagent, each opening with the rule text 
 4. **A spawn.** No pass reads a delegate's prompt. The rule text reaches every delegate as it starts, and its secondhand arm covers a claim that arrived in the prompt that spawned it.
 5. **Toward the caller.** The SubagentStop pass blocks a report that carries a mark, and a PreToolUse pass on `SubagentHandback` denies a handed-back report that carries one.
 6. **Toward the person.** The Stop pass blocks a reply that carries a mark.
-
-### The rule text holds what the page cannot show
-
-The rule text sorts a claim by evidence, never by wording. A claim is sorted by where its support sits: seen this session, arrived with a citation, stated by the user, arrived without a source, and otherwise the unsourced mark. The last arm is the default, so a claim takes the mark because the writer saw no evidence for it, whether or not a word of doubt is on it. Only the writer knows what they saw, so this layer alone holds a claim stated flat.
-
-The hooks hold what a token makes visible. Detecting a claim by word presence would deny sound text and pass a flat claim with no source, because whether a claim rests on evidence is a fact about the writer's session that the page does not show.
 
 ### Why delivery runs at both starts
 
@@ -102,6 +96,21 @@ A hook that blocked on marks nothing taught would correct a model against someth
 ### No hook calls a model
 
 A prompt-type hook on Stop would read every reply with a second model call, which doubles what a session spends. `test_every_hook_is_a_local_command_and_no_hook_calls_a_model` in `tests/test_delivery.py` pins it.
+
+## What the scan counts as a claim
+
+The rule text sorts a claim by evidence, never by wording: seen this session, arrived with a citation, stated by the user, arrived without a source, and otherwise the unsourced mark. The last arm is the default, so a claim takes the mark because the writer saw no evidence for it, whether or not a word of doubt is on it. Only the writer knows what they saw, so only the rule text can reach a claim stated flat.
+
+The hooks hold what a token makes visible. Whether a claim rests on evidence is a fact about the writer's session that the page does not show, so detecting a claim by its wording would deny sound text and pass a flat claim with no source. `says_who/scan.py` therefore reads only the model's own text, finds each mark token and each line that names a mark in words, and decides for each mark whether it stands on a claim:
+
+| Case | Counted as a claim? | Why |
+| --- | --- | --- |
+| A line that names a mark in words | No: a mention, which no hook reports | A notice continues the turn, and the reply that answers one tends to name the mark again. A glyph in quotes of its own, or straight after its own name, on a line that names the mark, reads as pointing at the mark |
+| A mark inside inline code | Never; a span holding a mark alone is a mention and draws no output | A writer puts a mark between backticks to talk about it (README.md, "Good to know"). Every inline code span is blanked from the prose a claim can sit in, whatever it holds |
+| A block-quoted line, or quoted text | No, unless the quotes hold a mark alone, which stays a claim | The rule text keeps both forms for words someone else wrote |
+| Any other mark in the model's own text | Yes | The hooks hold what a token makes visible |
+
+The scan finds a code span by the CommonMark rule: a run of backticks closes at the next run of the same length on the line (<https://spec.commonmark.org/0.31.2/#code-spans>), so a double-backtick span can hold a single-backtick mark. It follows a double-quoted run across the wrapped lines of one paragraph, up to 600 characters and never past a blank line. A single quote pairs within its line, because it also writes an apostrophe.
 
 ## What a pass decides
 
@@ -124,7 +133,7 @@ flowchart TD
 
 The diagram shows the decisions one enforcement pass makes, in the order it makes them. In words:
 
-1. **`enforce` off.** Each enforcement hook exits before it reads its input or the record, and prints nothing. The delivery hooks still deliver the rule text at every session start and subagent start.
+1. **`enforce` off.** Each enforcement hook exits before it reads its input or the record, and prints nothing.
 2. **No marked line.** The pass scans the text, leaving out each line the records say was already sent. With no marked line left, it prints nothing.
 3. **Mid-turn.** A PostToolBatch pass sends `MID_TURN_NOTICE` and the person's line, and the turn goes on.
 4. **No writable state directory.** No count survives a pass, so the cap is one block: the first pass blocks, and any pass the harness reports as continued shows the person one line and sends the model nothing.
@@ -132,7 +141,7 @@ The diagram shows the decisions one enforcement pass makes, in the order it make
 6. **Under the cap.** While the turn holds fewer than `BLOCK_CAP = 2` blocks (`says_who/passes.py`), a Stop or SubagentStop pass blocks, and a handback pass denies, each with `BLOCK_MESSAGE` and one line for the person.
 7. **At the cap.** The reply stands, or a handback goes through, the person sees one line, and the model is sent nothing. The output holds `systemMessage` alone, built by `person_only` in `says_who/output.py`.
 
-With no usable `python3`, the guard follows the setting too, as [The guard](#the-guard) gives.
+With no usable `python3`, the guard also prints nothing where `enforce` is off ([The guard](#the-guard)).
 
 ### Why the cap is two
 
@@ -151,26 +160,13 @@ From Claude Code v2.1.271, a subagent in auto mode delivers its report through a
 
 ### The records the passes keep
 
-A block continues the turn, and so does the harness's loop protection, so a record tells each pass how many blocks the turn has drawn and which lines went out. `says_who/passes.py` keeps the turn record in a file of its own beside the batch record: a fingerprint of every line sent to the model since the turn's first pass, and the blocks drawn. The count decides whether a pass blocks or lets the reply stand. `says_who/ledger.py` holds both records, the one of what the passes have reported and the one of what a turn has blocked.
+Each pass runs as a hook command of its own, and a block sends the turn on to another pass, so a pass learns what earlier passes did only from the records they leave. `says_who/ledger.py` stores two records, each in a file of its own: the batch record of the lines the PostToolBatch pass has sent, and the turn record of every line sent to the model since the turn's first pass, as fingerprints, with the blocks drawn. `says_who/passes.py` reads the turn record's count to decide whether a pass blocks or lets the reply stand.
 
 | Pass | Reads | Leaves out |
 | --- | --- | --- |
 | The first pass of a turn | every message of the turn | each line of an earlier message that the PostToolBatch record holds, since that pass already sent it; every line of the final reply counts, including one an earlier message also carried, so a mark the reply holds still blocks |
 | A later pass | only the reply rewritten after the block, since the rest of the turn holds the draft the block asked to rewrite, and a line only that draft carries is one the rewrite already answered | nothing in the rewrite: it sends every line still marked, the lines it sent before included |
 | The PostToolBatch pass | the open turn | each line a Stop, SubagentStop or handback pass already sent, so a block's listing is not repeated while the model runs the checks that resolve it; it records each line it sends in the batch record |
-
-## What the scan counts as a claim
-
-`says_who/scan.py` reads only the model's own text. The rule text governs a claim that carries no mark; for a mark on the page, the scan decides whether it stands on a claim.
-
-| Case | Counted as a claim? | Why |
-| --- | --- | --- |
-| A line that names a mark in words | No: a mention, which no hook reports | A notice continues the turn, and the reply that answers one tends to name the mark again. A glyph in quotes of its own, or straight after its own name, on a line that names the mark, reads as pointing at the mark |
-| A mark inside inline code | Never; a span holding a mark alone is a mention and draws no output | A writer puts a mark between backticks to talk about it (README.md, "Good to know"). Every inline code span is blanked from the prose a claim can sit in, whatever it holds |
-| A block-quoted line, or quoted text | No, unless the quotes hold a mark alone, which stays a claim | The rule text keeps both forms for words someone else wrote |
-| Any other mark in the model's own text | Yes | The hooks hold what a token makes visible |
-
-The scan finds a code span by the CommonMark rule: a run of backticks closes at the next run of the same length on the line (<https://spec.commonmark.org/0.31.2/#code-spans>), so a double-backtick span can hold a single-backtick mark. It follows a double-quoted run across the wrapped lines of one paragraph, up to 600 characters and never past a blank line. A single quote pairs within its line, because it also writes an apostrophe.
 
 ## The messages
 
@@ -192,7 +188,7 @@ One constraint governs every generated string. The output is read by an agent on
 
 ## The guard
 
-The hooks need a `python3` of 3.9 or later on `PATH`; the plugin installs none. Every command in `hooks/hooks.json` runs the event's hook file through `hooks/run-hook.sh`:
+The hooks need a usable `python3` on `PATH`, and the plugin installs none. A `python3` is usable when it reports 3.9 or later and, on macOS, is not the placeholder `/usr/bin/python3` that stands in until Apple's Command Line Tools are installed. Every command in `hooks/hooks.json` runs the event's hook file through `hooks/run-hook.sh`:
 
 ```sh
 bash "${CLAUDE_PLUGIN_ROOT}/hooks/run-hook.sh" "${CLAUDE_PLUGIN_ROOT}/hooks/<event-file>.py"

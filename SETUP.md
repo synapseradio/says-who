@@ -22,7 +22,7 @@ Restarting Claude Code is the person's step, since you cannot restart their sess
 
    The output must show `Python 3.9` or a later version. The hooks run on this `python3`, and the plugin installs no Python of its own.
 
-   If `python3` is missing or older, or the macOS check above failed, the plugin still installs, but its hooks deliver no rule text and run no checks, and say so in each session. Tell the person, ask whether to continue, and name the fix: a `python3` of 3.9 or later on the `PATH`, or on a Mac, Apple's Command Line Tools. [DESIGN.md, "The guard"](DESIGN.md#the-guard) gives what the hooks do in that case.
+   If `python3` is missing or older, or the macOS check above failed, the plugin still installs, but its hooks deliver no rule text and run no checks, and say so in each session. Tell the person, ask whether to continue, and name the fix: a `python3` of 3.9 or later on the `PATH`, or on a Mac, Apple's Command Line Tools.
 
 ## 2. Install
 

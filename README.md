@@ -77,7 +77,7 @@ With `enforce` off you still see which statements are assumptions, and the repli
 - **Checking takes extra time.** With `enforce` on, a reply can go back up to two times in a turn, and each rewrite is one more response from Claude.
 - **A mark in code formatting is no claim.** The hooks skip a mark Claude talks about, in backticks or after its name. [DESIGN.md, "What the scan counts as a claim"](DESIGN.md#what-the-scan-counts-as-a-claim) gives each case.
 - **The check reads marks only.** A guess written as plain fact rests on the rule text alone. [DESIGN.md, "The rule text holds what the page cannot show"](DESIGN.md#the-rule-text-holds-what-the-page-cannot-show) says why.
-- **It runs on the Python already on your computer.** It needs `python3` 3.9 or later on your `PATH`, which a Mac has once Apple's Command Line Tools are installed; without one, it runs with no rule text or checks and tells you so. [DESIGN.md, "The guard"](DESIGN.md#the-guard) gives what it does without one.
+- **It runs on the Python already on your computer.** It needs `python3` 3.9 or later on your `PATH`, which a Mac has once Apple's Command Line Tools are installed; without one, it runs with no rule text or checks and tells you so.
 
 ## Install
 
