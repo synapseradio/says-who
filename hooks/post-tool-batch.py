@@ -62,7 +62,8 @@ def run_batch(payload) -> None:
     fresh = unrecorded(lines_by_mark, seen)
     if not fresh:
         sys.exit(0)
-    for line in flat(fresh):
+    lines = flat(fresh)
+    for line in lines:
         fp = fingerprint(line)
         if fp not in seen:
             seen.add(fp)
@@ -72,7 +73,7 @@ def run_batch(payload) -> None:
         context(
             "PostToolBatch",
             build_context(fresh, delegate=bool(payload.get("agent_id"))),
-            mid_turn_line(len(flat(fresh))),
+            mid_turn_line(len(lines)),
         )
     )
 

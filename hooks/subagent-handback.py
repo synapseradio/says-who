@@ -11,11 +11,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from says_who.hookio import emit, read_payload
-from says_who.messages import at_limit_line, build_block, sent_back_line
+from says_who.hookio import read_payload
 from says_who.mode import enforcing
-from says_who.output import deny, person_only
-from says_who.passes import BLOCK_CAP, findings_for, flat, open_turn, record
+from says_who.output import deny
+from says_who.passes import open_turn, record, send_back_or_report_limit
+from says_who.scan import marked_lines
 
 
 def run_handback(payload) -> None:
@@ -35,14 +35,13 @@ def run_handback(payload) -> None:
     if not isinstance(message, str):
         sys.exit(0)
     turn = open_turn(payload, None)
-    found = findings_for(message)
+    found = marked_lines([message])
     counted = record(turn, found)
 
     if found:
-        count = len(flat(found))
-        if not turn.capped and counted:
-            emit(deny(build_block(found, delegate=True), sent_back_line(count)))
-        emit(person_only(at_limit_line(count, BLOCK_CAP)))
+        send_back_or_report_limit(
+            found, blocking=not turn.capped and counted, delegate=True, refuse=deny
+        )
     sys.exit(0)
 
 

@@ -30,6 +30,8 @@ from support import (
 )
 
 from says_who.ledger import fingerprint, state_path, write_turn
+from says_who.messages import at_limit_line, mid_turn_line, sent_back_line
+from says_who.passes import BLOCK_CAP
 
 TOKENS = ("[?]", "[.?]")
 
@@ -113,8 +115,6 @@ class AReplyEndingOnAMarkIsSentBack(HookCase):
                 assert line in result["reason"]
 
     def test_the_person_sees_one_short_line_that_counts_the_lines_sent_back(self) -> None:
-        from says_who.messages import sent_back_line
-
         one = "The endpoint has no other callers [?]."
         two = ("The endpoint has no other callers [?].", "The vendor dropped the flag [.?].")
         single = required(self.stop(one, session_id="one"))
@@ -231,8 +231,6 @@ class ADelegateReportIsSentBackLikeAReply(HookCase):
         result = required(self.stop(settle, delegate=True))
         assert result["decision"] == "block"
         assert settle in result["reason"]
-        from says_who.messages import sent_back_line
-
         self.assert_person_sees(result, sent_back_line(1), settle)
 
     def test_a_mark_in_a_sibling_agents_work_is_not_held_against_the_delegate(self) -> None:
@@ -271,8 +269,6 @@ class AHandbackReportIsCheckedBeforeItIsDelivered(HookCase):
         specific = result["hookSpecificOutput"]
         assert specific["permissionDecision"] == "deny"
         assert self.MARKED in specific["permissionDecisionReason"]
-        from says_who.messages import sent_back_line
-
         self.assert_person_sees(result, sent_back_line(1), self.MARKED)
 
     def test_after_two_blocks_in_the_turn_the_report_is_allowed(self) -> None:
@@ -282,9 +278,6 @@ class AHandbackReportIsCheckedBeforeItIsDelivered(HookCase):
             assert denied["hookSpecificOutput"]["permissionDecision"] == "deny", attempt
         result = required(self.handback(buried))
         assert "hookSpecificOutput" not in result, "a third denial strands the subagent"
-        from says_who.messages import at_limit_line
-        from says_who.passes import BLOCK_CAP
-
         self.assert_person_sees(result, at_limit_line(1, BLOCK_CAP), self.MARKED)
 
 
@@ -325,12 +318,10 @@ class ABatchShowsEachMarkedLineOnceAndNeverBlocks(HookCase):
         )
 
     def test_the_person_sees_one_short_line_for_a_notice(self) -> None:
-        from says_who.messages import mid_turn_line
-
         line = "The endpoint has no other callers [?]."
         opening = (user_text("do the thing"), assistant_text(line), assistant_tool_use())
         result = required(self.batch(self.transcript(*opening)))
-        assert line in result["hookSpecificOutput"]["additionalContext"]
+        assert line in self.context_of(result)
         self.assert_person_sees(result, mid_turn_line(1), line)
 
     def test_a_delegate_is_shown_its_own_marks_and_the_main_thread_keeps_its_own(self) -> None:

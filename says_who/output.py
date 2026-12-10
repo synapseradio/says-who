@@ -25,10 +25,7 @@ def deny(reason, person) -> dict:
 
 def context(event, text, person) -> dict:
     """Output handing `text` to the model as `additionalContext` on `event`."""
-    return {
-        "hookSpecificOutput": {"hookEventName": event, "additionalContext": text},
-        "systemMessage": person,
-    }
+    return {**model_only_context(event, text), "systemMessage": person}
 
 
 def person_only(person) -> dict:

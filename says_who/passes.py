@@ -77,12 +77,10 @@ def open_turn(payload, again) -> Turn:
     The record starts a turn over at its first pass, which the harness
     marks by leaving stop_hook_active unset: that field is set only while
     it is "already continuing as a result of a stop hook", per
-    https://code.claude.com/docs/en/hooks. It says some hook continued the
-    turn, not that this one sent the model every line, so a line first
-    written after a block, or in a turn another plugin's Stop hook
-    continued, still goes out. Where no record can be kept, UNRECORDED_CAP
-    sets the block count. A first pass has no record to read and draws no block yet,
-    so only a later pass asks whether the directory can be written.
+    https://code.claude.com/docs/en/hooks. Where no record can be kept,
+    UNRECORDED_CAP sets the block count. A first pass has no record to read
+    and draws no block yet, so only a later pass asks whether the directory
+    can be written.
 
     `again` is None for a pass the harness gives no such field, a handback:
     the pass is a later one where a record of the turn exists, and where
@@ -118,16 +116,14 @@ def record(turn, lines_by_mark) -> bool:
     return True
 
 
-def findings_for(reply, *, texts=None, handed_back=frozenset()) -> dict[str, list[str]]:
-    """The marked lines a pass found for its final text, keyed by mark.
+def findings_for(reply, texts, handed_back) -> dict[str, list[str]]:
+    """The marked lines a Stop or SubagentStop pass found, keyed by mark.
 
-    `texts` holds every message the marks are read from, the final text alone
-    where it is omitted. `handed_back` holds the fingerprints of lines a
-    PostToolBatch pass already sent the model; such a line counts only where
-    the final text carries it. Stop, SubagentStop and the handback pass all
-    call this.
+    `texts` holds every message the marks are read from. `handed_back` holds
+    the fingerprints of lines a PostToolBatch pass already sent the model;
+    such a line counts only where the final text `reply` carries it.
     """
-    lines_by_mark = marked_lines(texts if texts is not None else [reply])
+    lines_by_mark = marked_lines(texts)
     if handed_back:
         final_lines = marked_lines([reply])
         lines_by_mark = {
@@ -144,8 +140,21 @@ def findings_for(reply, *, texts=None, handed_back=frozenset()) -> dict[str, lis
     return lines_by_mark
 
 
-def stop_pass(payload, *, event: str, delegate: bool) -> None:
-    """The Stop or SubagentStop pass. `event` is "Stop" or "SubagentStop". Prints at most one output, then exits 0."""
+def send_back_or_report_limit(found, *, blocking, delegate, refuse) -> None:
+    """Print the output for the marked lines `found`, then exit.
+
+    Where `blocking` holds, `refuse` (`block` or `deny`) builds the output that
+    sends the text back with the block message. Otherwise the user is shown
+    the at-limit line and the model is sent nothing.
+    """
+    count = len(flat(found))
+    if blocking:
+        emit(refuse(build_block(found, delegate), sent_back_line(count)))
+    emit(person_only(at_limit_line(count, BLOCK_CAP)))
+
+
+def stop_pass(payload, *, delegate: bool) -> None:
+    """The Stop or SubagentStop pass. Prints at most one output, then exits 0."""
     # The harness flushes the turn's assistant entries after Stop hooks run,
     # so last_assistant_message carries the final reply and the transcript
     # supplies the earlier messages of the same turn.
@@ -171,12 +180,9 @@ def stop_pass(payload, *, event: str, delegate: bool) -> None:
         texts = drafted + texts
         handed_back = frozenset(read_reported(state_path(state_dir(), state_key(payload))))
     turn = open_turn(payload, again)
-    found = findings_for(reply, texts=texts, handed_back=handed_back)
+    found = findings_for(reply, texts, handed_back)
     record(turn, found)
 
     if found:
-        count = len(flat(found))
-        if turn.capped:
-            emit(person_only(at_limit_line(count, BLOCK_CAP)))
-        emit(block(build_block(found, delegate), sent_back_line(count)))
+        send_back_or_report_limit(found, blocking=not turn.capped, delegate=delegate, refuse=block)
     sys.exit(0)

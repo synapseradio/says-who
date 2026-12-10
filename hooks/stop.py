@@ -19,7 +19,7 @@ from says_who.passes import stop_pass
 def main() -> None:
     if not enforcing():
         sys.exit(0)
-    stop_pass(read_payload(), event="Stop", delegate=False)
+    stop_pass(read_payload(), delegate=False)
 
 
 if __name__ == "__main__":

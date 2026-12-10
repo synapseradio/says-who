@@ -18,6 +18,9 @@ from support import (
     run_hook,
 )
 
+from says_who.messages import at_limit_line
+from says_who.passes import BLOCK_CAP
+
 FIRST = "The parser keeps three tests [?]."
 SECOND = "The vendor said the flag is gone [.?]."
 MENTION = "The unsourced mark, `[?]`, ends a clause nobody sourced."
@@ -74,8 +77,6 @@ class EveryOutputIsABlockOrALineForThePersonAlone(HookCase):
     def test_every_stop_and_subagent_stop_output_is_a_block_with_a_distinct_person_line_or_a_person_line_alone(
         self,
     ) -> None:
-        from says_who.passes import BLOCK_CAP
-
         messages = (FIRST, f"{PROSE}\n{FIRST}", MENTION)
         for delegate in (False, True):
             for message in messages:
@@ -111,9 +112,6 @@ class ALaterPassAfterABlock(HookCase):
             result = required(self.stop("\n".join(written), again=index > 0))
             if "decision" not in result:
                 assert "hookSpecificOutput" not in result, "the model is sent text past the limit"
-                from says_who.messages import at_limit_line
-                from says_who.passes import BLOCK_CAP
-
                 assert result["systemMessage"] == at_limit_line(len(written), BLOCK_CAP), (
                     "the person is not told how many marked lines the reply was left holding"
                 )
