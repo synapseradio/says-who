@@ -3,8 +3,7 @@
 
 Reads the report a subagent in auto mode delivers through that tool and
 denies it in place of a SubagentStop block, up to BLOCK_CAP denials in a
-turn. Reads the model's own text for marks alone, and stays silent about
-lines the model was already sent.
+turn. Reads the model's own text for marks alone.
 """
 
 import sys
@@ -13,10 +12,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from says_who.hookio import emit, read_payload
-from says_who.messages import Mode
+from says_who.messages import at_limit_line, build_block, sent_back_line
 from says_who.mode import enforcing
-from says_who.output import context, deny
-from says_who.passes import findings_for, message_for, open_turn, record
+from says_who.output import deny, person_only
+from says_who.passes import BLOCK_CAP, findings_for, flat, open_turn, record
 
 
 def run_handback(payload) -> None:
@@ -28,23 +27,22 @@ def run_handback(payload) -> None:
     subagent ends with no report, per
     https://code.claude.com/docs/en/hooks. A deny therefore counts against
     the turn's block cap like a SubagentStop block, and a pass at the cap, or
-    one that cannot record its denial, allows the handback with its findings
-    as context, so a report is delivered on the third try at the latest.
+    one that cannot record its denial, allows the handback and shows the user
+    one line, so a report is delivered on the third try at the latest.
     """
     tool_input = payload.get("tool_input")
     message = tool_input.get("message") if isinstance(tool_input, dict) else None
     if not isinstance(message, str):
         sys.exit(0)
     turn = open_turn(payload, None)
-    found = findings_for(message, turn)
+    found = findings_for(message)
     counted = record(turn, found)
 
-    if found.owed:
-        denying = not turn.capped and counted
-        text = message_for(Mode.BLOCK if denying else Mode.CAPPED, found, True)
-        if denying:
-            emit(deny(text))
-        emit(context("PreToolUse", text))
+    if found:
+        count = len(flat(found))
+        if not turn.capped and counted:
+            emit(deny(build_block(found, delegate=True), sent_back_line(count)))
+        emit(person_only(at_limit_line(count, BLOCK_CAP)))
     sys.exit(0)
 
 

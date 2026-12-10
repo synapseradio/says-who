@@ -1,4 +1,4 @@
-"""Tests for the passes after a block: a mark the reply opens on ends the loop, a new one is sent back.
+"""Tests for the passes after a block: a line still marked is sent back again, and at the block limit only the person is told.
 
 uv run --no-project --python 3.14 python -m unittest discover -s tests -p test_later_passes.py -v
 """
@@ -27,16 +27,17 @@ PROSE = "Here is what I found."
 HARNESS_CONTINUATION_LIMIT = 8
 
 
-def model_text(result) -> str:
-    """The text the model reads in one hook output, failing where there is none."""
+def assert_a_block_or_the_person_line_alone(result) -> None:
+    """A block holds a model text and a one-line person line that differs from it; else the line stands alone."""
+    line = result.get("systemMessage")
+    assert isinstance(line, str), f"no line reaches the person: {result}"
+    assert line, "the person line is empty"
+    assert "\n" not in line, "the person line spans several lines"
     if "decision" in result:
         assert result["decision"] == "block"
-        return result["reason"]
-    specific = result.get("hookSpecificOutput") or {}
-    if "additionalContext" in specific:
-        return specific["additionalContext"]
-    message = f"an output reaches the user alone: {result}"
-    raise AssertionError(message)
+        assert line != result["reason"], "the person is shown the full model text"
+    else:
+        assert set(result) == {"systemMessage"}, f"an unblocked output carries more: {result}"
 
 
 class HookCase(unittest.TestCase):
@@ -69,34 +70,31 @@ class HookCase(unittest.TestCase):
         assert f"- {line}" in result["reason"]
 
 
-class EveryOutputReachesTheModel(HookCase):
-    def test_every_stop_and_subagent_stop_output_carries_a_field_the_model_reads(self) -> None:
+class EveryOutputIsABlockOrALineForThePersonAlone(HookCase):
+    def test_every_stop_and_subagent_stop_output_is_a_block_with_a_distinct_person_line_or_a_person_line_alone(
+        self,
+    ) -> None:
+        from says_who.passes import BLOCK_CAP
+
         messages = (FIRST, f"{PROSE}\n{FIRST}", MENTION)
         for delegate in (False, True):
             for message in messages:
-                for again in (False, True):
-                    with self.subTest(delegate=delegate, message=message, again=again):
-                        key = f"{delegate}-{message}-{again}"
+                key = f"{delegate}-{message}"
+                for index in range(BLOCK_CAP + 1):
+                    with self.subTest(delegate=delegate, message=message, pass_number=index + 1):
                         result = self.stop(
-                            message, again=False, key=key, delegate=delegate, in_process=True
+                            message, again=index > 0, key=key, delegate=delegate, in_process=True
                         )
-                        if again:
-                            result = self.stop(
-                                message, again=True, key=key, delegate=delegate, in_process=True
-                            )
                         if result is not None:
-                            model_text(result)
+                            assert_a_block_or_the_person_line_alone(result)
 
 
 class ALaterPassAfterABlock(HookCase):
-    def test_a_mark_the_reply_still_opens_on_ends_the_loop_and_one_buried_is_sent_back(
-        self,
-    ) -> None:
-        self.assert_blocks_on(self.stop(FIRST, again=False), FIRST)
-        for opening in (FIRST, f"# Unverified\n\n{FIRST}\n\n{PROSE}"):
-            with self.subTest(opening=opening):
-                assert self.stop(opening, again=True) is None, "the model holds this already"
-        self.assert_blocks_on(self.stop(f"{PROSE}\n{FIRST}", again=True), FIRST)
+    def test_a_line_still_marked_after_a_block_is_sent_back_again_wherever_it_sits(self) -> None:
+        for name, redone in (("opening", FIRST), ("buried", f"{PROSE}\n{FIRST}")):
+            with self.subTest(redone=name):
+                self.assert_blocks_on(self.stop(FIRST, again=False, key=name), FIRST)
+                self.assert_blocks_on(self.stop(redone, again=True, key=name), FIRST)
 
     def test_a_mark_first_written_after_the_block_is_sent_back(self) -> None:
         self.assert_blocks_on(self.stop(FIRST, again=False), FIRST)
@@ -106,23 +104,18 @@ class ALaterPassAfterABlock(HookCase):
         self.assert_blocks_on(self.stop(FIRST, again=False), FIRST)
         assert self.stop("Every claim carries its source.", again=True) is None
 
-    def test_a_bullet_added_to_a_line_the_listing_quoted_ends_the_loop(self) -> None:
-        bulleted = "- **Label matched heading:** the guide says so [?]"
-        first = required(self.stop(bulleted, again=False))
-        copied = next(line for line in first["reason"].splitlines() if "Label matched" in line)
-        for attempt in range(3):
-            with self.subTest(attempt=attempt):
-                assert self.stop(copied, again=True) is None, "the copy adds only a bullet"
-                copied = f"- {copied}"
-
     def test_fresh_marks_stop_blocking_before_the_harness_gives_up_on_the_turn(self) -> None:
         written = []
         for index in range(HARNESS_CONTINUATION_LIMIT):
             written.append(f"Claim {index} holds [?].")
             result = required(self.stop("\n".join(written), again=index > 0))
             if "decision" not in result:
-                assert f"- {written[-1]}" in result["hookSpecificOutput"]["additionalContext"], (
-                    "a finding past the last block must still reach the model"
+                assert "hookSpecificOutput" not in result, "the model is sent text past the limit"
+                from says_who.messages import at_limit_line
+                from says_who.passes import BLOCK_CAP
+
+                assert result["systemMessage"] == at_limit_line(len(written), BLOCK_CAP), (
+                    "the person is not told how many marked lines the reply was left holding"
                 )
                 return
         self.fail("every pass blocked, so the turn runs until the harness ends it")

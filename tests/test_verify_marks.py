@@ -94,6 +94,14 @@ class HookCase(unittest.TestCase):
         payload = {"stop_hook_active": False, "last_assistant_message": message, **extra}
         return self.run_pass(payload, SUBAGENT_STOP if delegate else STOP)
 
+    def assert_person_sees(self, result, expected, *marked_lines) -> None:
+        """The person line equals `expected`, is one line, and quotes none of the marked lines."""
+        line = result.get("systemMessage")
+        assert line == expected, f"the person line is {line!r}"
+        assert "\n" not in line, "the person line spans several lines"
+        for marked in marked_lines:
+            assert marked not in line, "the person line repeats a marked line"
+
 
 class AReplyEndingOnAMarkIsSentBack(HookCase):
     def test_each_mark_blocks_the_stop_and_lists_its_line(self) -> None:
@@ -103,6 +111,19 @@ class AReplyEndingOnAMarkIsSentBack(HookCase):
                 result = required(self.stop(line))
                 assert result["decision"] == "block"
                 assert line in result["reason"]
+
+    def test_the_person_sees_one_short_line_that_counts_the_lines_sent_back(self) -> None:
+        from says_who.messages import sent_back_line
+
+        one = "The endpoint has no other callers [?]."
+        two = ("The endpoint has no other callers [?].", "The vendor dropped the flag [.?].")
+        single = required(self.stop(one, session_id="one"))
+        assert f"- {one}" in single["reason"], "the model was not sent the marked line"
+        self.assert_person_sees(single, sent_back_line(1), one)
+
+        double = required(self.stop("\n".join(two), session_id="two"))
+        self.assert_person_sees(double, sent_back_line(2), *two)
+        assert sent_back_line(2) != sent_back_line(1), "the line does not tell one from two"
 
     def test_only_the_turn_since_the_last_user_message_is_read(self) -> None:
         transcript = self.transcript(
@@ -210,6 +231,9 @@ class ADelegateReportIsSentBackLikeAReply(HookCase):
         result = required(self.stop(settle, delegate=True))
         assert result["decision"] == "block"
         assert settle in result["reason"]
+        from says_who.messages import sent_back_line
+
+        self.assert_person_sees(result, sent_back_line(1), settle)
 
     def test_a_mark_in_a_sibling_agents_work_is_not_held_against_the_delegate(self) -> None:
         session = self.transcript(
@@ -247,6 +271,9 @@ class AHandbackReportIsCheckedBeforeItIsDelivered(HookCase):
         specific = result["hookSpecificOutput"]
         assert specific["permissionDecision"] == "deny"
         assert self.MARKED in specific["permissionDecisionReason"]
+        from says_who.messages import sent_back_line
+
+        self.assert_person_sees(result, sent_back_line(1), self.MARKED)
 
     def test_after_two_blocks_in_the_turn_the_report_is_allowed(self) -> None:
         buried = f"Here is what I found.\n{self.MARKED}"
@@ -254,9 +281,11 @@ class AHandbackReportIsCheckedBeforeItIsDelivered(HookCase):
             denied = required(self.handback(buried))
             assert denied["hookSpecificOutput"]["permissionDecision"] == "deny", attempt
         result = required(self.handback(buried))
-        specific = result["hookSpecificOutput"]
-        assert "permissionDecision" not in specific, "a third denial strands the subagent"
-        assert self.MARKED in specific["additionalContext"]
+        assert "hookSpecificOutput" not in result, "a third denial strands the subagent"
+        from says_who.messages import at_limit_line
+        from says_who.passes import BLOCK_CAP
+
+        self.assert_person_sees(result, at_limit_line(1, BLOCK_CAP), self.MARKED)
 
 
 class ABatchShowsEachMarkedLineOnceAndNeverBlocks(HookCase):
@@ -294,6 +323,15 @@ class ABatchShowsEachMarkedLineOnceAndNeverBlocks(HookCase):
         assert first in self.context_of(self.batch(self.transcript(*opening), "session-two")), (
             "a new session starts with nothing shown"
         )
+
+    def test_the_person_sees_one_short_line_for_a_notice(self) -> None:
+        from says_who.messages import mid_turn_line
+
+        line = "The endpoint has no other callers [?]."
+        opening = (user_text("do the thing"), assistant_text(line), assistant_tool_use())
+        result = required(self.batch(self.transcript(*opening)))
+        assert line in result["hookSpecificOutput"]["additionalContext"]
+        self.assert_person_sees(result, mid_turn_line(1), line)
 
     def test_a_delegate_is_shown_its_own_marks_and_the_main_thread_keeps_its_own(self) -> None:
         orchestrator = "The orchestrator's own claim stands unverified [?]."

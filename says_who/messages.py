@@ -1,18 +1,18 @@
 """The messages the hooks hand back when they find a mark, assembled from the parts in `templates`."""
 
-from enum import Enum
-
-from .marks import MARK_CARRY, MARK_NAMES, MARK_RESOLVE, MARKS
+from .marks import MARK_NAMES
 from .templates import (
-    BLOCK_LIMIT_NOTICE,
-    FIRST_BLOCK,
-    LATER_BLOCK,
-    LATER_BLOCK_WITH_NEW_LINES,
+    BLOCK_MESSAGE,
     LINE_BREAK,
     MARK_LISTING,
     MARKED_LINE,
     MID_TURN_NOTICE,
     PART_BREAK,
+    PERSON_AT_LIMIT,
+    PERSON_MANY_LINES,
+    PERSON_MID_TURN,
+    PERSON_ONE_LINE,
+    PERSON_SENT_BACK,
     SUBAGENT_RESPONSE,
     TOP_LEVEL_RESPONSE,
 )
@@ -30,85 +30,37 @@ def _listings(lines_by_mark) -> str:
     )
 
 
-def _acts(act_by_mark, *groups) -> str:
-    """The act of each mark any group lists, in vocabulary order.
-
-    Reading the marks from the groups is what keeps a reply carrying one mark
-    from reading an instruction about another.
-    """
-    return PART_BREAK.join(
-        act_by_mark[mark].format(mark_name=MARK_NAMES[mark])
-        for mark in MARKS
-        if any(mark in group for group in groups)
-    )
-
-
-def _merged(*groups) -> dict:
-    """The groups as one, each mark's lines in group order."""
-    return {
-        mark: lines
-        for mark in MARKS
-        if (lines := [line for group in groups for line in group.get(mark, [])])
-    }
-
-
-def _message(parts, delegate, *groups, **listings) -> str:
-    """`parts` joined in order, each placeholder filled.
-
-    `groups` hold the lines the message lists, keyed by mark, and decide which
-    marks' acts it carries. `listings` fills the listing placeholders.
-    """
+def _message(parts, lines_by_mark, delegate) -> str:
+    """`parts` joined in order, each placeholder filled. `delegate` picks the noun for what the writer sends next."""
     return PART_BREAK.join(parts).format(
         response=SUBAGENT_RESPONSE if delegate else TOP_LEVEL_RESPONSE,
-        check_acts=_acts(MARK_RESOLVE, *groups),
-        stay_acts=_acts(MARK_CARRY, *groups),
-        **listings,
+        mark_listings=_listings(lines_by_mark),
     )
 
 
-class Mode(Enum):
-    """What a pass does with its findings: block on them, or carry them past the cap."""
-
-    BLOCK = "block"
-    CAPPED = "capped"
+def _person_line(template, count, **fields) -> str:
+    lines = PERSON_ONE_LINE if count == 1 else PERSON_MANY_LINES
+    return template.format(count=count, lines=lines, **fields)
 
 
-def build_findings(
-    mode,
-    lines_by_mark,
-    delegate=False,
-    standing=None,
-) -> str:
-    """The message a Stop pass returns for what it found.
+def sent_back_line(count) -> str:
+    """The line the user sees when a pass blocks or denies on `count` marked lines."""
+    return _person_line(PERSON_SENT_BACK, count)
 
-    `lines_by_mark` holds the lines found marked for the first time, keyed by
-    mark. `standing` holds the lines a block already sent back once, which a
-    later pass found still marked and not yet opened on, keyed by mark.
-    `delegate` picks the noun for what the writer sends next.
 
-    A capped pass lists both groups as one under BLOCK_LIMIT_NOTICE. A
-    blocking pass sends FIRST_BLOCK where nothing stands, and a LATER_BLOCK
-    message where lines stand.
-    """
-    standing = standing or {}
-    if mode is Mode.CAPPED:
-        return _message(
-            BLOCK_LIMIT_NOTICE,
-            delegate,
-            lines_by_mark,
-            standing,
-            mark_listings=_listings(_merged(lines_by_mark, standing)),
-        )
-    if not standing:
-        return _message(FIRST_BLOCK, delegate, lines_by_mark, mark_listings=_listings(lines_by_mark))
-    return _message(
-        LATER_BLOCK_WITH_NEW_LINES if lines_by_mark else LATER_BLOCK,
-        delegate,
-        lines_by_mark,
-        standing,
-        standing_listings=_listings(standing),
-        new_listings=_listings(lines_by_mark),
-    )
+def at_limit_line(count, cap) -> str:
+    """The line the user sees when a pass finds `count` marked lines after `cap` blocks."""
+    return _person_line(PERSON_AT_LIMIT, count, cap=cap)
+
+
+def mid_turn_line(count) -> str:
+    """The line the user sees when the batch pass notes `count` marked lines."""
+    return _person_line(PERSON_MID_TURN, count)
+
+
+def build_block(lines_by_mark, delegate=False) -> str:
+    """The message a Stop, SubagentStop or handback pass blocks with, listing `lines_by_mark` by mark."""
+    return _message(BLOCK_MESSAGE, lines_by_mark, delegate)
 
 
 def build_context(lines_by_mark, delegate=False) -> str:
@@ -118,4 +70,4 @@ def build_context(lines_by_mark, delegate=False) -> str:
     additionalContext framed as an out-of-band command can read as an
     injection, per https://code.claude.com/docs/en/hooks
     """
-    return _message(MID_TURN_NOTICE, delegate, lines_by_mark, mark_listings=_listings(lines_by_mark))
+    return _message(MID_TURN_NOTICE, lines_by_mark, delegate)

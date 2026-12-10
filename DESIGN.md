@@ -29,9 +29,8 @@ rule text mentions corrects a model against something nothing taught it.
 ## Where the vocabulary lives
 
 `says_who/marks.py` carries the vocabulary as a tuple of records, each with a
-token, a label, a name, and two acts: `resolve`, which checks the marked
-claim, and `carry`, for a claim whose check is out of reach and whose line
-stands. Every other module reads that tuple and writes no mark as a literal.
+token, a label, and a name. Every other module reads that tuple and writes no
+mark as a literal.
 
 The rule text restates the two tokens in prose, because its reader is a
 model that receives words in a context window, with no file to open. A hook
@@ -53,10 +52,9 @@ mark and which one. It sorts a claim by where its support sits, says how to
 cite a source, and holds nothing about a mark once it is laid.
 
 The hook messages own resolving: everything the model does about a mark
-after it is laid. That covers holding a step that rests on a marked claim,
-checking the claim, the form a checked line takes, reaching a source by every
-route before a mark stands, where a mark that stands goes, and what to say
-about a claim removed. No instruction sits in both.
+after it is laid. That covers looking each claim up, putting its source where
+the mark stood, cutting a claim no source backs, and sending the reply again
+with the cuts unmentioned. No instruction sits in both.
 
 The split keeps the rule text the same whatever the `enforce` setting. With
 enforcement off, the model still learns to lay marks, and no message asks it
@@ -65,36 +63,39 @@ to resolve them.
 ## The messages
 
 `says_who/templates.py` holds every string a hook sends to a model, as named
-parts composed into five messages:
+parts composed into two messages:
 
 | Message | Sent when |
 | --- | --- |
-| `FIRST_BLOCK` | a Stop, SubagentStop or handback pass blocks on marks for the first time in a turn |
-| `LATER_BLOCK` | a later pass finds lines it already sent back still marked, and the reply does not open on them |
-| `LATER_BLOCK_WITH_NEW_LINES` | as `LATER_BLOCK`, and the rewrite also holds marked lines not listed before |
-| `BLOCK_LIMIT_NOTICE` | a pass would block, but the turn has drawn `BLOCK_CAP` blocks |
+| `BLOCK_MESSAGE` | a Stop, SubagentStop or handback pass blocks on marked lines, on the first pass of a turn and on every later one |
 | `MID_TURN_NOTICE` | the PostToolBatch pass finds marked lines in the open turn |
 
 Each message states what the check found, lists each marked line under its
-mark's token and name, then gives the acts. It carries the `resolve` act and
-the `carry` act of each mark it lists, and only of those, so a reply holding
-one mark reads no instruction about the other. `says_who/messages.py`
-assembles the parts and fills `{response}` with "reply" for a top-level
-session and "report" for a subagent.
+mark's token and name, then gives the act. `says_who/messages.py` assembles
+the parts and fills `{response}` with "reply" for a top-level session and
+"report" for a subagent.
 
-A blocking message tells the model that its next response is the whole
-earlier reply or report again, with each mark replaced by its source, the
-claim narrowed to what the source backs, or the claim removed with every
-sentence resting on it. A claim whose every route to a source failed stays
-marked at the top of the response, followed by the routes tried.
+`BLOCK_MESSAGE` tells the model to look each claim up, put its source where
+the mark stood, cut a claim no source backs, and send the reply or report
+again with every cut and change unmentioned. No check looks at where a marked
+line sits in the reply. `MID_TURN_NOTICE` says the response that ends the turn
+states each listed claim with its source beside it, or leaves it out.
 
 One constraint governs every generated string. The output is read by an agent
 on a machine whose toolset this plugin cannot know, so no generated line names
 a tool, and every line phrases the act to perform rather than the call to
-make. Each message opens on what it found before what to do, since the
+make. Each message gives what it found before what to do, since the
 harness warns that `additionalContext` framed as an out-of-band command can
-read as an injection. Every output but the rule delivery carries the same
-text as a `systemMessage`, which shows it to the user too.
+read as an injection.
+
+`systemMessage` reaches the user alone, so it holds a separate short line, not
+the model's text. The model's text goes in `reason`,
+`permissionDecisionReason` or `additionalContext`. Every block, deny and
+notice carries one line for the user: `PERSON_SENT_BACK`, `PERSON_AT_LIMIT` or
+`PERSON_MID_TURN` in `says_who/templates.py`, built by `sent_back_line`,
+`at_limit_line` and `mid_turn_line` in `says_who/messages.py`. The user gets a
+line whenever the model gets a finding. The rule delivery carries no
+`systemMessage`, and the guard's checks-off text goes in both fields.
 
 ## The enforce setting
 
@@ -162,21 +163,18 @@ length on the line (<https://spec.commonmark.org/0.31.2/#code-spans>), so a
 double-backtick span can hold a single-backtick mark. A span holding a mark
 alone is a mention of that mark, and draws no output.
 
-**A mark blocks until the reply opens on it.** A mark may stand after its
-pass, because the check it waits on can be out of reach, and the block
-message tells the writer to open the reply on it. The loop ends when the
-reply does that or resolves the mark. The only other end is the harness's
-own: after eight consecutive continuations it overrides the next block and
-ends the turn (<https://code.claude.com/docs/en/hooks>). No hook output
-prevents that override, so a block cannot be the only way a finding reaches
-the model. `BLOCK_CAP = 2` in `says_who/passes.py` is the most blocks one
-turn draws, well short of the override. Once a turn holds that many, a Stop,
-SubagentStop or handback pass that would block returns the same findings as
-`additionalContext` under `BLOCK_LIMIT_NOTICE`, with a `systemMessage`
-mirror, and never blocks again that turn. Where no state directory can be
-written, no count survives a pass, so the cap is one block: the first pass
-blocks, and any pass the harness reports as continued sends its findings as
-context.
+**A mark blocks until the reply holds none.** A line still marked in a redone
+reply goes back with `BLOCK_MESSAGE` again. The harness ends the loop on its
+own after eight consecutive continuations, when it overrides the next block
+and ends the turn (<https://code.claude.com/docs/en/hooks>), so the hook stops
+well short of that. `BLOCK_CAP = 2` in `says_who/passes.py` is the most
+blocks one turn draws. Once a turn holds that many, a Stop, SubagentStop or
+handback pass that finds a marked line lets the reply stand, shows the user
+one line, and sends the model nothing: its output holds `systemMessage` alone,
+built by `person_only` in `says_who/output.py`. Where no state directory can
+be written, no count survives a pass, so the cap is one block: the first pass
+blocks, and any pass the harness reports as continued shows the user one line
+and sends the model nothing.
 
 **A quotation holds no claim.** A block-quoted line and quoted text are
 skipped by the mark scan, since the rule text keeps both forms for words
@@ -197,34 +195,30 @@ the pass runs the check of the SubagentStop pass on that message alone, with
 the same record and the same cap.
 
 - A finding that blocks at SubagentStop is a `permissionDecision: "deny"`
-  here, with the same message as the reason. Claude Code tells the subagent
+  here, with `BLOCK_MESSAGE` as `permissionDecisionReason`. Claude Code tells the subagent
   its report was not delivered and to call the tool again, up to three
   times, after which the subagent ends with no report.
 - A deny counts as a block in the turn's record, keyed by the subagent's
-  `agent_id`. At the cap the pass allows the handback and carries the
-  findings as context, so a report is delivered on the third call at the
-  latest. The cap of two keeps every report inside the limit of three.
+  `agent_id`. At the cap the pass allows the handback, shows the user one
+  line, and sends the subagent nothing, so a report is delivered on the third
+  call at the latest. The cap of two keeps every report inside the limit of
+  three.
 - Without a state directory that can be written, a handback pass cannot count
-  its denials, so it never denies. It allows the report and carries the
-  findings as context.
+  its denials, so it never denies. It allows the report and shows the user
+  one line.
 
-## The record a later pass reads
+## The record the passes keep
 
 A block continues the turn, and so does the harness's loop protection: the
 `stop_hook_active` input and its cap of eight consecutive continuations, per
-<https://code.claude.com/docs/en/hooks>. Re-sending every line on every pass
-would repeat the same listing, so a record decides what a later pass sends.
+<https://code.claude.com/docs/en/hooks>. A record tells each pass how many
+blocks the turn has drawn and which lines went out.
 
 `says_who/passes.py` keeps that record per turn, in a file of its own beside
 the batch record: a fingerprint of every line it sent the model since the
-turn's first pass, and the blocks drawn. A later pass sends each line once. A
-line first written after a block, or in a turn another plugin's Stop hook
-continued, still goes out, since `stop_hook_active` says only that some hook
-continued the turn. Where no record can be kept, every pass sends every line.
-
-A later pass blocks on a line it already sent only where the rewritten reply
-does not open on that line. The check wants every line still marked ahead of
-every line that carries no mark.
+turn's first pass, and the blocks drawn. The count decides whether a pass
+blocks or lets the reply stand. A later pass sends every line still marked in
+the rewritten reply, the lines it sent before included.
 
 A second pass also reads only the reply rewritten after the block. The rest
 of the turn still holds the draft the block asked to rewrite, and a line only
@@ -283,7 +277,7 @@ A non-zero exit shows the user a hook error and the model nothing
 prints on stdout the JSON its event expects. The text says the checks are off,
 and names python3 3.9 and the reason. `systemMessage` carries the same text.
 
-- SessionStart, SubagentStart and PostToolBatch carry it as
+- SessionStart, SubagentStart and PostToolBatch hold it as
   `hookSpecificOutput` with `hookEventName` and `additionalContext`.
 - PreToolUse, matched on `SubagentHandback`, carries the same and adds
   `permissionDecision` `"allow"`, so the handback goes through.
@@ -304,8 +298,8 @@ something it never learned, and with enforcement off the rule text is the
 whole plugin. `rule-text/says-who.md` holds the rule text, and
 `hooks/session-start.py` and `hooks/subagent-start.py` hand it over at every
 start, whatever the `enforce` setting. It is the one output with no
-`systemMessage`: the text is the same at every start, and a mirror would
-print the whole rule into the user's transcript each time. The user reads it
+`systemMessage`: the text is the same at every start, and the whole rule
+would print into the user's transcript each time. The user reads it
 in `rule-text/says-who.md`.
 
 `tests/test_delivery.py` covers delivery. It copies the plugin's code into a
@@ -345,10 +339,10 @@ orders the other.
 changes the other in the same change, so the rule text teaches exactly the
 tokens the hooks enforce.
 
-A new mark takes a record in `says_who/marks.py` with a label, a name, and
-its `resolve` and `carry` acts as templates in `says_who/templates.py`, and a
-line in the rule text's sort saying when to lay it. Anything about resolving
-it goes in the templates, not the rule text.
+A new mark takes a record in `says_who/marks.py` with a label and a name,
+and a line in the rule text's sort saying when to lay it. Anything about
+resolving it goes in `BLOCK_MESSAGE` and `MID_TURN_NOTICE` in
+`says_who/templates.py`, not the rule text.
 
 ## Testing
 

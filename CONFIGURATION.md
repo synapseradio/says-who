@@ -30,4 +30,4 @@ Claude Code passes the option to each hook as `CLAUDE_PLUGIN_OPTION_ENFORCE`. A 
 
 ## A directory the hooks cannot write
 
-Point the variable at a directory the hooks can create and write. Without a record, a reply goes back at most once per turn, each pass shows every finding again, and the reminders while Claude works stop.
+Point the variable at a directory the hooks can create and write. Without a record, a reply goes back at most once per turn, and the reminders while Claude works stop.

@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """SubagentStop hook: checks the report a delegate ends with.
 
-Blocks on a pass that finds a line still owed an act, up to BLOCK_CAP blocks
-in a turn. Reads the model's own text for marks alone, and stays silent about
-lines the model was already sent.
+Blocks on a pass that finds a marked line, up to BLOCK_CAP blocks in a turn.
+Reads the model's own text for marks alone.
 """
 
 import sys

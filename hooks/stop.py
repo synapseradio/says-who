@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""Stop hook: blocks a reply that still carries a line owed an act.
+"""Stop hook: blocks a reply that still carries a marked line.
 
-Blocks on a pass that finds a line still owed an act, up to BLOCK_CAP blocks
-in a turn; past the cap it returns the findings as `additionalContext`
-instead. Reads the model's own text for marks alone, and stays silent about
-lines the model was already sent.
+Blocks on a pass that finds a marked line, up to BLOCK_CAP blocks in a turn;
+past the cap it shows the user one line and sends the model nothing. Reads
+the model's own text for marks alone.
 """
 
 import sys

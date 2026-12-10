@@ -25,7 +25,7 @@ from says_who.ledger import (
     unrecorded,
     write_reported,
 )
-from says_who.messages import build_context
+from says_who.messages import build_context, mid_turn_line
 from says_who.mode import enforcing
 from says_who.output import context
 from says_who.passes import flat
@@ -68,7 +68,13 @@ def run_batch(payload) -> None:
             seen.add(fp)
             reported.append(fp)
     write_reported(path, reported)
-    emit(context("PostToolBatch", build_context(fresh, delegate=bool(payload.get("agent_id")))))
+    emit(
+        context(
+            "PostToolBatch",
+            build_context(fresh, delegate=bool(payload.get("agent_id"))),
+            mid_turn_line(len(flat(fresh))),
+        )
+    )
 
 
 def main() -> None:

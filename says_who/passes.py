@@ -1,15 +1,14 @@
 """The verification passes for epistemic marks, shared by the Stop, SubagentStop, handback and batch hooks.
 
-Every pass reads the model's own text for marks alone, and stays silent
-about lines the model was already sent.
+Every pass reads the model's own text for marks alone.
 
-Once a turn holds BLOCK_CAP blocks, a Stop, SubagentStop or handback pass
-that would block returns the same findings as `additionalContext` and never
-blocks again that turn, which keeps the hook under the harness's override
-after eight consecutive continuations. Without a writable state directory
-the cap is one block: the first pass blocks, and any pass the harness reports
-as continued carries its findings as context. A handback pass cannot tell a
-retry from a first call without that record, so it never denies there.
+A Stop, SubagentStop or handback pass that finds a marked line blocks while
+the turn holds fewer than BLOCK_CAP blocks. Past that it shows the user one
+line and sends the model nothing, which keeps the hook under the harness's
+override after eight consecutive continuations. Without a writable state
+directory the cap is one block: the first pass blocks, and any pass the
+harness reports as continued does not. A handback pass cannot tell a retry
+from a first call without that record, so it never denies there.
 """
 
 import sys
@@ -26,13 +25,11 @@ from says_who.ledger import (
     state_dir,
     state_key,
     state_path,
-    unrecorded,
     write_turn,
 )
-from says_who.messages import Mode, build_findings
-from says_who.output import block, context
+from says_who.messages import at_limit_line, build_block, sent_back_line
+from says_who.output import block, person_only
 from says_who.scan import (
-    claim_text,
     last_turn_entries,
     marked_lines,
     text_blocks,
@@ -57,26 +54,6 @@ def flat(group) -> list[str]:
     return [line for lines in group.values() for line in lines]
 
 
-def opens_on(reply, standing_lines, marked) -> bool:
-    """Whether the reply puts every line in `standing_lines` ahead of every line with no mark.
-
-    `marked` holds every line the scan found carrying a mark, any of which
-    may sit in the opening. Blank lines, headings and labels ending in a
-    colon are passed over.
-    """
-    wanted = set(standing_lines)
-    for raw in reply.splitlines():
-        if not wanted:
-            break
-        line = claim_text(raw)
-        if not line or line.startswith("#") or line.rstrip("*_ ").endswith(":"):
-            continue
-        if line not in marked:
-            return False
-        wanted.discard(line)
-    return not wanted
-
-
 @dataclass(frozen=True)
 class Turn:
     """What a turn's record holds when a pass opens it."""
@@ -94,18 +71,6 @@ class Turn:
         return self.issued >= self.cap
 
 
-@dataclass(frozen=True)
-class Findings:
-    """What a pass owes the model, split by the act each part asks."""
-
-    fresh: dict[str, list[str]]
-    standing: dict[str, list[str]]
-
-    @property
-    def owed(self) -> bool:
-        return bool(self.fresh or self.standing)
-
-
 def open_turn(payload, again) -> Turn:
     """Read the turn's record, which holds every line a pass sent the model and the blocks drawn.
 
@@ -115,9 +80,8 @@ def open_turn(payload, again) -> Turn:
     https://code.claude.com/docs/en/hooks. It says some hook continued the
     turn, not that this one sent the model every line, so a line first
     written after a block, or in a turn another plugin's Stop hook
-    continued, still goes out. Where no record can be kept, no line counts
-    as sent, so every pass sends every line, and UNRECORDED_CAP sets the
-    block count. A first pass has no record to read and draws no block yet,
+    continued, still goes out. Where no record can be kept, UNRECORDED_CAP
+    sets the block count. A first pass has no record to read and draws no block yet,
     so only a later pass asks whether the directory can be written.
 
     `again` is None for a pass the harness gives no such field, a handback:
@@ -139,35 +103,13 @@ def open_turn(payload, again) -> Turn:
     return Turn(directory, path, recordable, again, frozenset(recorded), issued, cap)
 
 
-def assess(turn, reply, lines_by_mark) -> Findings:
-    """What `reply` still owes after the lines the turn already sent."""
-    fresh = unrecorded(lines_by_mark, turn.sent)
-    # A marked line already sent back for its check may stand, since the check
-    # it waits on can be out of reach, but only at the head of the reply: the
-    # check controls where marked lines sit, ahead of every unmarked line. So
-    # the loop ends when the reply does what the block asked; the harness's own
-    # end is its override after eight consecutive continuations, per
-    # https://code.claude.com/docs/en/hooks
-    standing = {}
-    if turn.again:
-        listed = {
-            mark: kept
-            for mark, lines in lines_by_mark.items()
-            if (kept := [line for line in lines if line not in fresh.get(mark, [])])
-        }
-        marked = set(flat(lines_by_mark))
-        if not opens_on(reply, flat(listed), marked):
-            standing = listed
-    return Findings(fresh, standing)
-
-
-def record(turn, found) -> bool:
+def record(turn, lines_by_mark) -> bool:
     """Write the turn's record after a pass, reporting whether it holds the pass's blocks."""
-    if found.owed:
+    if lines_by_mark:
         if turn.recordable or prepare(turn.directory):
             return write_turn(
                 turn.path,
-                sorted(turn.sent | {fingerprint(line) for line in flat(found.fresh)}),
+                sorted(turn.sent | {fingerprint(line) for line in flat(lines_by_mark)}),
                 turn.issued + int(not turn.capped),
             )
         return False
@@ -176,20 +118,14 @@ def record(turn, found) -> bool:
     return True
 
 
-def findings_for(
-    reply,
-    turn,
-    *,
-    texts=None,
-    handed_back=frozenset(),
-) -> Findings:
-    """Everything a pass owes the model for its final text.
+def findings_for(reply, *, texts=None, handed_back=frozenset()) -> dict[str, list[str]]:
+    """The marked lines a pass found for its final text, keyed by mark.
 
     `texts` holds every message the marks are read from, the final text alone
     where it is omitted. `handed_back` holds the fingerprints of lines a
     PostToolBatch pass already sent the model; such a line counts only where
-    the final text carries it. Stop, SubagentStop
-    and the handback pass all call this, so one cap governs every pass.
+    the final text carries it. Stop, SubagentStop and the handback pass all
+    call this.
     """
     lines_by_mark = marked_lines(texts if texts is not None else [reply])
     if handed_back:
@@ -205,11 +141,7 @@ def findings_for(
                 ]
             )
         }
-    return assess(turn, reply, lines_by_mark)
-
-
-def message_for(mode, found, delegate) -> str:
-    return build_findings(mode, found.fresh, delegate, found.standing)
+    return lines_by_mark
 
 
 def stop_pass(payload, *, event: str, delegate: bool) -> None:
@@ -239,11 +171,12 @@ def stop_pass(payload, *, event: str, delegate: bool) -> None:
         texts = drafted + texts
         handed_back = frozenset(read_reported(state_path(state_dir(), state_key(payload))))
     turn = open_turn(payload, again)
-    found = findings_for(reply, turn, texts=texts, handed_back=handed_back)
+    found = findings_for(reply, texts=texts, handed_back=handed_back)
     record(turn, found)
 
-    if found.owed:
-        mode = Mode.CAPPED if turn.capped else Mode.BLOCK
-        message = message_for(mode, found, delegate)
-        emit(context(event, message) if turn.capped else block(message))
+    if found:
+        count = len(flat(found))
+        if turn.capped:
+            emit(person_only(at_limit_line(count, BLOCK_CAP)))
+        emit(block(build_block(found, delegate), sent_back_line(count)))
     sys.exit(0)
