@@ -20,7 +20,7 @@ A mark is a short token written at the end of a clause to say the claim in that 
 | Messages | `says_who/templates.py`, `says_who/messages.py`, `says_who/output.py` | Tell the model what a pass found and what to do, and show the person one line | They own resolving, so the rule text stays the same whatever `enforce` holds | [The messages](#the-messages) |
 | `enforce` setting | `.claude-plugin/plugin.json`, `says_who/mode.py` | Switches the enforcement hooks on, the default, or off | With it off, the marks still show the person which statements are assumptions, and replies come back in one pass | [What a pass decides](#what-a-pass-decides) |
 | Turn and batch records | `says_who/passes.py`, `says_who/ledger.py` | Keep a fingerprint of each line sent to the model, and the blocks a turn has drawn | The count stops blocking short of the harness's limits, and the fingerprints keep a line from being sent twice | [The records the passes keep](#the-records-the-passes-keep) |
-| Guard | `hooks/run-hook.sh` | Finds a usable `python3` and runs the hook under it, or shapes the hook's output itself | The plugin installs no interpreter, and a hook that fails shows the model nothing | [The guard and its Python](#the-guard-and-its-python) |
+| Guard | `hooks/run-hook.sh` | Runs each hook, or answers for it when no usable `python3` is on `PATH` | A hook that fails shows the model nothing | [The guard](#the-guard) |
 
 ## Who owns what
 
@@ -132,7 +132,7 @@ The diagram shows the decisions one enforcement pass makes, in the order it make
 6. **Under the cap.** While the turn holds fewer than `BLOCK_CAP = 2` blocks (`says_who/passes.py`), a Stop or SubagentStop pass blocks, and a handback pass denies, each with `BLOCK_MESSAGE` and one line for the person.
 7. **At the cap.** The reply stands, or a handback goes through, the person sees one line, and the model is sent nothing. The output holds `systemMessage` alone, built by `person_only` in `says_who/output.py`.
 
-With no usable `python3`, the guard follows the setting too, as [The guard and its Python](#the-guard-and-its-python) gives.
+With no usable `python3`, the guard follows the setting too, as [The guard](#the-guard) gives.
 
 ### Why the cap is two
 
@@ -190,51 +190,15 @@ One constraint governs every generated string. The output is read by an agent on
 
 `systemMessage` reaches the user alone, so it holds a separate short line, never the model's text. The model's text goes in `reason`, `permissionDecisionReason` or `additionalContext`. Every block, deny and notice carries one line for the user, so the user gets a line whenever the model gets a finding: `PERSON_SENT_BACK`, `PERSON_AT_LIMIT` or `PERSON_MID_TURN` in `says_who/templates.py`, built by `sent_back_line`, `at_limit_line` and `mid_turn_line` in `says_who/messages.py`.
 
-## The guard and its Python
+## The guard
 
-The hooks run on the `python3` already on the machine, and the code runs on Python 3.9 through 3.14. The floor is 3.9, the version of `/usr/bin/python3` that Apple's Command Line Tools install, so a Mac that has the tools needs nothing added. The plugin installs no interpreter, downloads nothing and writes no file to start a hook, so a hook starts offline on first use. The limit is that the plugin does not choose the interpreter: the hooks run under whichever usable `python3` the `PATH` names, and the test suite covers the two ends of the range, 3.9 and 3.14.
-
-Every command in `hooks/hooks.json` has this form, with the event's own file in place of `<event-file>`:
+The hooks need a `python3` of 3.9 or later on `PATH`; the plugin installs none. Every command in `hooks/hooks.json` runs the event's hook file through `hooks/run-hook.sh`:
 
 ```sh
 bash "${CLAUDE_PLUGIN_ROOT}/hooks/run-hook.sh" "${CLAUDE_PLUGIN_ROOT}/hooks/<event-file>.py"
 ```
 
-`hooks/run-hook.sh`, the guard, is a short bash file written for bash 3.2, the `/bin/bash` of macOS. It needs no `CLAUDE_PLUGIN_DATA` to start a hook; the hooks still read it to place their state directory, where they keep the `verify-marks` record.
-
-```mermaid
-flowchart TD
-    G["Guard: hooks/run-hook.sh starts with the event's hook file"] --> P1{"python3 on PATH?"}
-    P1 -- no --> NONE
-    P1 -- yes --> P2{"Resolves to /usr/bin/python3 on macOS?"}
-    P2 -- yes --> P3{"xcode-select -p exits 0?"}
-    P3 -- no --> NONE
-    P2 -- no --> P4{"python3 --version reports 3.9 or later?"}
-    P3 -- yes --> P4
-    P4 -- yes --> RUN["Run the hook file under python3, stdin and stdout passed through untouched"]
-    P4 -- no --> NONE["No usable python3: read hook_event_name from the payload"]
-    NONE --> OUT["Exit 0, print one line on stderr, and print on stdout the JSON the event expects"]
-```
-
-The diagram shows how the guard decides whether a `python3` is usable, and what it does when none is. In words:
-
-1. **On `PATH`.** The guard looks for `python3` on `PATH`.
-2. **Command Line Tools.** On macOS, a `python3` resolving to `/usr/bin/python3` is usable only if `xcode-select -p` exits 0.
-3. **The macOS placeholder.** Without Apple's Command Line Tools, `/usr/bin/python3` is a placeholder that opens an "install the developer tools" dialog when run, and step 2, which runs before any `python3` does, keeps the guard from ever running it.
-4. **Version.** That `python3` is usable only if `python3 --version` reports 3.9 or later.
-5. **Run.** With a usable `python3`, the guard runs the hook file under it, with stdin and stdout passed through untouched.
-6. **None usable.** No `python3` on `PATH`, one older than 3.9, or the macOS placeholder leaves no Python code to shape the output, so the guard shapes it.
-7. **Exit 0.** A non-zero exit shows the user a hook error and the model nothing (<https://code.claude.com/docs/en/hooks>). So the guard reads `hook_event_name`, exits 0, and prints one line on stderr and the JSON its event expects on stdout.
-
-The guard's text says the checks are off, and names python3 3.9 and the reason; `systemMessage` carries the same text. Each event gets its own form, and `tests/test_run_hook.py` holds each one:
-
-| Event | Output with no usable `python3` |
-| --- | --- |
-| SessionStart, SubagentStart, PostToolBatch | `hookSpecificOutput` with `hookEventName` and `additionalContext` |
-| PreToolUse, matched on `SubagentHandback` | the same, plus `permissionDecision` `"allow"`, so the handback goes through |
-| Stop, SubagentStop | a block with `reason`; nothing once `stop_hook_active` is true, so the notice, sent once, does not loop to the harness's cap |
-| Any other event, or a payload whose event cannot be read | a block with `reason` |
-| PostToolBatch, PreToolUse, Stop, SubagentStop with `enforce` off | nothing on either stream, where the payload is one valid JSON object |
+With no usable `python3`, the guard still exits 0, because a non-zero exit shows the user a hook error and the model nothing (<https://code.claude.com/docs/en/hooks>). It prints the JSON the event expects, saying the checks are off and why, and prints nothing where `enforce` is off. `tests/test_run_hook.py` holds the output for each event.
 
 ## Independence from every other plugin
 

@@ -31,7 +31,7 @@ uv run --no-project --python 3.14 python -m unittest discover -s tests -q
 
 To run one test file, add `-p '<file>'` after `-s tests`. The tests need only the standard library and read nothing outside the plugin.
 
-The plugin's own hooks never call mise, uv or lefthook, so a machine that installs the plugin needs none of this tooling. [DESIGN.md, "The guard and its Python"](DESIGN.md#the-guard-and-its-python) gives the Python they run on.
+The plugin's own hooks never call mise, uv or lefthook, so a machine that installs the plugin needs none of this tooling. [DESIGN.md, "The guard"](DESIGN.md#the-guard) gives the Python they run on.
 
 ## Check an installed copy by hand
 
