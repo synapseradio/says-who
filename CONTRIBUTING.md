@@ -1,6 +1,6 @@
 # Contributing to says-who
 
-The checks run on tool versions that `mise.toml` pins, so they give the same result on any machine. Install [mise](https://mise.jdx.dev/getting-started.html) first.
+The checks run on tool versions that `mise.toml` pins, so they give the same result on any machine. Install [mise](https://mise.jdx.dev/getting-started.html) first. Before you change a mark, a hook message, or the rule text, read [DESIGN.md, which records which file owns each part](DESIGN.md).
 
 ## Set up once
 
@@ -31,7 +31,7 @@ uv run --no-project --python 3.14 python -m unittest discover -s tests -q
 
 To run one test file, add `-p '<file>'` after `-s tests`. The tests need only the standard library and read nothing outside the plugin.
 
-The plugin's own hooks, under `hooks/`, run on the `python3` already on the machine, 3.9 or later, through the guard `hooks/run-hook.sh`. The guard installs nothing, and the hooks never call mise, uv or lefthook, so a machine that installs the plugin needs none of this tooling.
+The plugin's own hooks never call mise, uv or lefthook, so a machine that installs the plugin needs none of this tooling. [DESIGN.md, "The guard and its Python"](DESIGN.md#the-guard-and-its-python) gives the Python they run on.
 
 ## Check an installed copy by hand
 

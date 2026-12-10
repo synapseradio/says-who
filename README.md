@@ -46,10 +46,10 @@ flowchart TD
 The diagram shows the loop between the hooks and Claude, bounded by the block limit. In words:
 
 1. **Lay.** At the start of every session and every helper agent, Claude receives the rule text, [rule-text/says-who.md](rule-text/says-who.md). It teaches which statements take a mark and which mark. Claude marks statements as it writes.
-2. **Detect.** When Claude finishes a reply, or a helper agent finishes its report, a hook scans it for marks. Mid-turn, after a batch of tool calls that edits a file, starts a helper, or sends a message, a hook lists the marked lines written so far without blocking.
-3. **Resolve.** A hook that finds a mark blocks the reply and sends Claude the marked lines. Claude looks each claim up, puts its source where the mark stood, cuts a claim no source backs, and sends the whole reply again. The hooks check that reply, and a line still marked goes back the same way, until no mark is left or the turn has drawn 2 blocks. After the second block the reply stands, you see one line saying how many marked lines it holds, and Claude is sent nothing. Each time a reply goes back, you see one line saying so.
+2. **Detect.** When a reply or a helper's report ends, a hook scans it for marks. Mid-turn, after Claude edits a file, starts a helper or sends a message, a hook lists the marked lines without blocking.
+3. **Resolve.** A hook sends a marked reply back, and Claude puts a source where each mark stood or cuts the claim. After 2 blocks in a turn the reply stands. You see one line each time. [Each step, in DESIGN.md](DESIGN.md#what-a-pass-decides).
 
-The checks run on your computer, read the session's conversation there, and call no AI model. So that a mid-turn notice and a block do not repeat a line from an earlier message, the plugin keeps a fingerprint of each line it has sent, never the text. [CONFIGURATION.md](CONFIGURATION.md) says where that record lives.
+The checks run on your computer, read the session's conversation there, and call no AI model. The plugin keeps a fingerprint of each line it has sent, never the text. [DESIGN.md, "The records the passes keep"](DESIGN.md#the-records-the-passes-keep) says what the record is for, and [CONFIGURATION.md](CONFIGURATION.md) says where it lives.
 
 ## Two modes
 
@@ -75,9 +75,9 @@ With `enforce` off you still see which statements are assumptions, and the repli
 ## Good to know
 
 - **Checking takes extra time.** With `enforce` on, a reply can go back up to two times in a turn, and each rewrite is one more response from Claude.
-- **A mark in code formatting is no claim.** When Claude writes a mark between backticks to talk about it, or right after the mark's name, the hooks leave the line alone.
-- **The check reads marks only.** It cannot see a guess written as plain fact or in words such as "probably". The rule text asks Claude to mark those, and no check backs that up.
-- **It runs on the Python already on your computer.** The hooks need a `python3` of version 3.9 or later on your `PATH`, and the plugin installs and downloads nothing. A Mac has one once Apple's Command Line Tools are installed; without them, the Mac counts as having none. Where no usable `python3` is found, the plugin runs without rule text or checks and tells you so.
+- **A mark in code formatting is no claim.** The hooks skip a mark Claude talks about, in backticks or after its name. [DESIGN.md, "What the scan counts as a claim"](DESIGN.md#what-the-scan-counts-as-a-claim) gives each case.
+- **The check reads marks only.** A guess written as plain fact rests on the rule text alone. [DESIGN.md, "The rule text holds what the page cannot show"](DESIGN.md#the-rule-text-holds-what-the-page-cannot-show) says why.
+- **It runs on the Python already on your computer.** It needs `python3` 3.9 or later on your `PATH`, which a Mac has once Apple's Command Line Tools are installed; without one, it runs with no rule text or checks and tells you so. [DESIGN.md, "The guard and its Python"](DESIGN.md#the-guard-and-its-python) gives how it decides.
 
 ## Install
 

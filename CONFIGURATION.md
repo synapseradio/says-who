@@ -20,6 +20,8 @@ Claude Code passes the option to each hook as `CLAUDE_PLUGIN_OPTION_ENFORCE`. A 
 - Contents: a SHA-256 fingerprint of each line the hooks have shown Claude, never the line's text, and the number of times the current turn's reply has been sent back.
 - Lifetime: a record file left unused for a day is deleted at the next round of tool use.
 
+[DESIGN.md, "The records the passes keep"](DESIGN.md#the-records-the-passes-keep) gives how each hook pass reads and writes it.
+
 ## Where it lives
 
 | Condition | Directory |
@@ -30,4 +32,4 @@ Claude Code passes the option to each hook as `CLAUDE_PLUGIN_OPTION_ENFORCE`. A 
 
 ## A directory the hooks cannot write
 
-Point the variable at a directory the hooks can create and write. Without a record, a reply goes back at most once per turn, and the reminders while Claude works stop.
+Point the variable at a directory the hooks can create and write. Without a record, a reply goes back at most once per turn, and the reminders while Claude works stop. [DESIGN.md, "What a pass decides"](DESIGN.md#what-a-pass-decides) gives each case.
