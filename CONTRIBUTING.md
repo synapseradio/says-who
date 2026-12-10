@@ -22,6 +22,29 @@ lefthook install
 | `mise run test` | the test suite, with `unittest`, under Python 3.9 and then under 3.14 |
 | `mise run check` | the three above, in that order |
 
-To run one test file, use `uv run --no-project --python 3.9 python -m unittest discover -s tests -p '<file>' -q`, and the same with `--python 3.14`.
+To run the suite without mise, use uv from the repository's root, once per version:
+
+```sh
+uv run --no-project --python 3.9 python -m unittest discover -s tests -q
+uv run --no-project --python 3.14 python -m unittest discover -s tests -q
+```
+
+To run one test file, add `-p '<file>'` after `-s tests`. The tests need only the standard library and read nothing outside the plugin.
 
 The plugin's own hooks, under `hooks/`, run on the `python3` already on the machine, 3.9 or later, through the guard `hooks/run-hook.sh`. The guard installs nothing, and the hooks never call mise, uv or lefthook, so a machine that installs the plugin needs none of this tooling.
+
+## Check an installed copy by hand
+
+Feed a hook its input on stdin to check an installed copy without a session. In each command, replace `PLUGIN_DIR` with the `installPath` that `claude plugin list --json` prints for says-who, or with `readFromFolder` where that key is present.
+
+```sh
+printf '%s' '{"hook_event_name":"SessionStart"}' | bash "PLUGIN_DIR/hooks/run-hook.sh" "PLUGIN_DIR/hooks/session-start.py"
+```
+
+It prints JSON that starts `{"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": "<!-- rule: says-who -->`.
+
+```sh
+printf '%s' '{"stop_hook_active":false,"last_assistant_message":"Nobody else calls it [?]."}' | bash "PLUGIN_DIR/hooks/run-hook.sh" "PLUGIN_DIR/hooks/stop.py"
+```
+
+It prints JSON that starts `{"decision": "block"`. With the mark removed from `last_assistant_message`, it prints nothing and exits 0. With `CLAUDE_PLUGIN_OPTION_ENFORCE=false` set, it prints nothing either way.
