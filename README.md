@@ -2,8 +2,8 @@
 
 says-who is a Claude Code plugin for two problems:
 
-- **You cannot tell which of Claude's statements are assumptions.** With the plugin, Claude puts a small mark after each statement it has no source for, so a guess looks different from a finding.
-- **You want replies whose statements come with their sources.** With the plugin's checks on, a reply that still holds a mark goes back to Claude before it reaches you. Claude then looks the statement up and puts its source beside it, or cuts the statement.
+- **AI Agents cannot tell fact from fiction. They present assumptions, false, and generated information with perfect confidence.** With the plugin, Claude puts a small mark after each statement it has no source for, so a guess looks different from a finding.
+- **Information in agent responses are not consistently auditable. Even when asked for citations, AI agents are prone to generating fake links and read from poor sources.** With the plugin's checks on, a reply that still holds a mark goes back to Claude before it reaches you. Claude then looks the statement up and puts its source beside it, or cuts the statement.
 
 It suits anyone who acts on what Claude tells them: a diagnosis, an answer from research, a review of a change.
 
