@@ -8,8 +8,8 @@ class Mark:
 
 
 VOCABULARY = (
-    Mark(token="[?]", name="the unsourced mark"),
-    Mark(token="[.?]", name="the secondhand mark"),
+    Mark(token="[?]", name="unsourced"),
+    Mark(token="[.?]", name="secondhand"),
 )
 
 MARKS = tuple(mark.token for mark in VOCABULARY)

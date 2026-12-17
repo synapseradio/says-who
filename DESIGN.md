@@ -4,7 +4,7 @@ This page lists which file holds each part of the plugin, what each hook does, a
 
 ## Overview
 
-A mark is a short token that Claude writes at the end of a clause when it has no source for the claim there. `[?]`, the unsourced mark, is for a claim Claude reasoned its way to. `[.?]`, the secondhand mark, is for a claim it was given without a source.
+A mark is a short token that Claude writes at the end of a clause when it has no source for the claim there. `[?]`, unsourced, is for a claim Claude reasoned its way to. `[.?]`, secondhand, is for a claim it was given without a source.
 
 Each context, a session or a subagent, has its own transcript, and only the Claude writing there has seen its evidence. A person or a calling agent reads just the text Claude hands over, and can tell from a mark that Claude had no source.
 
@@ -73,7 +73,7 @@ In words:
 
 1. **At the start.** A delivery hook sends the rule text, with `enforce` on or off.
 2. **After a write call.** PostToolBatch runs after each batch of tool calls. The hook scans only when the batch holds an `Edit`, `Write`, `NotebookEdit`, `Agent` or `SendMessage` call, since Claude hands text over with those. `Bash` and MCP tools are left out, because their names do not show whether they write.
-3. **When Claude starts a subagent.** No hook scans the prompt. The rule text instructs the subagent to put the secondhand mark on a claim it finds there without a source.
+3. **When Claude starts a subagent.** No hook scans the prompt. The rule text instructs the subagent to put secondhand on a claim it finds there without a source.
 4. **When a subagent reports.** The SubagentStop hook blocks a marked report. If the subagent reports through the `SubagentHandback` tool, a PreToolUse hook denies that call instead.
 5. **When Claude replies.** Claude Code runs the Stop hook once Claude has finished responding, so the person has already seen the reply when the hook blocks it. The rewrite is a second message.
 
@@ -102,7 +102,7 @@ Claude sorts a claim by its evidence. The hooks have only the text, and its word
 | In a block quote | no | The rule text keeps that form for someone else's words |
 | Inside quoted text | no | The same |
 | Alone between quotation marks | yes, unless the next row applies | A bare mark is nobody's words |
-| On a line that has the mark's full name, such as "the unsourced mark", with the token in quotes of its own or straight after the name | no | The line is about the mark. Any other mark on that line still counts |
+| On a line that has the mark's full name, such as "unsourced", with the token in quotes of its own or straight after the name | no | The line is about the mark. Any other mark on that line still counts |
 | Anywhere else | yes | |
 
 Three details settle the edge cases:

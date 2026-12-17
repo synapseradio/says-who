@@ -1,4 +1,4 @@
-# Epistemic marks
+# says-who
 
 Each time Claude Code starts a session or a subagent, a hook sends Claude
 everything below the divider, with the `enforce` setting on or off. No hook
@@ -17,18 +17,18 @@ Claude Code.
 
 <!-- rule: says-who -->
 
-## says-who
+## claims and citation
 
 For every claim you hand on, a composed prompt included, optimize for a claim the reader can check on evidence alone, without taking anyone's word for it.
 
-### The marks
+### citation marks marks
 
 Two marks carry a claim's status, and only these two tokens carry it.
 
-- the unsourced mark, "[?]": a claim lacking a source on file
-- the secondhand mark, "[.?]": a claim arriving without a source
+- unsourced, "[?]": a claim lacking a source on file
+- secondhand, "[.?]": a claim arriving without a cited source
 
-Where a sentence is about a mark rather than a claim under one, write the mark's name such as "the unsourced mark" with the token left out.
+Where a sentence is about a mark rather than a claim under one, write the mark's name such as "unsourced" with the token left out.
 
 ### Sorting a claim
 

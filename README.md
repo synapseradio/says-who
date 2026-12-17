@@ -15,8 +15,8 @@ The plugin instructs Claude to put two marks in what it writes:
 
 | Mark | Name | What it means |
 | --- | --- | --- |
-| `[?]` | the unsourced mark | Claude reasoned its way to this statement and has no source for it. |
-| `[.?]` | the secondhand mark | Claude was given this statement without a source, such as in a prompt or a helper agent's report. |
+| `[?]` | unsourced | Claude reasoned its way to this statement and has no source for it. |
+| `[.?]` | secondhand | Claude was given this statement without a source, such as in a prompt or a helper agent's report. |
 
 When Claude finishes a reply, the plugin scans it for those marks and sends a marked one back, at most twice in a turn. If marks remain after that, the plugin leaves them in place and prints how many marked lines are left.
 
