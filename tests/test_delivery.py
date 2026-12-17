@@ -5,14 +5,7 @@ import unittest
 from pathlib import Path
 
 from fixtures import session_start, subagent_start
-from support import (
-    PLUGIN_ROOT,
-    SESSION_START,
-    SUBAGENT_START,
-    HookCase,
-    isolated_environment,
-    required,
-)
+from support import PLUGIN_ROOT, HookCase, required
 
 from says_who.delivery import RULE_BODY
 
@@ -44,15 +37,12 @@ class TheHookDeliversTheShippedRuleOnEveryStart(HookCase):
 
     def test_each_start_delivers_the_rule_body_into_the_models_context_only(self) -> None:
         starts = (
-            ("a session start", SESSION_START, session_start(source="startup")),
-            ("a start after a compaction", SESSION_START, session_start(source="compact")),
-            ("a subagent start", SUBAGENT_START, subagent_start()),
+            ("a session start", session_start()),
+            ("a subagent start", subagent_start()),
         )
-        env = isolated_environment(self.root / "home")
-        for label, script, payload in starts:
+        for label, payload in starts:
             with self.subTest(start=label):
-                shipped = self.shipped / script.relative_to(PLUGIN_ROOT)
-                output = required(self.run_pass(shipped, payload, env=env))
+                output = required(self.fire(payload, plugin_root=self.shipped))
                 specific = output["hookSpecificOutput"]
                 assert specific["hookEventName"] == payload["hook_event_name"]
                 assert specific["additionalContext"] == BELOW_DIVIDER, (
@@ -64,18 +54,12 @@ class TheHookDeliversTheShippedRuleOnEveryStart(HookCase):
                 )
 
 
-class TheWiringDeliversOnBothStarts(unittest.TestCase):
-    def test_the_wiring_delivers_on_session_start_and_subagent_start(self) -> None:
-        events = {
-            event
-            for event, matchers in WIRING.items()
-            for matcher in matchers
-            for hook in matcher["hooks"]
-            if any(script.name in hook["command"] for script in (SESSION_START, SUBAGENT_START))
-        }
-        assert events == {"SessionStart", "SubagentStart"}, (
-            "delivery dropped on one start leaves that agent untaught"
-        )
+class TheRuleReturnsAfterACompaction(unittest.TestCase):
+    def test_the_session_start_entry_has_no_matcher_so_every_kind_of_start_runs_it(self) -> None:
+        entries = WIRING["SessionStart"]
+        assert entries, "no hook is wired to a session start"
+        for entry in entries:
+            assert "matcher" not in entry, "a matcher would skip the start after a compaction"
 
 
 class TheWiringRunsLocalCommandsOnly(unittest.TestCase):

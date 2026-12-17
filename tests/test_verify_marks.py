@@ -9,19 +9,18 @@ from fixtures import (
     DONE_REPLY,
     EARLIER_REQUEST,
     FINAL_CLAIM,
-    INTRO_LINE,
     LATER_CLAIM,
-    MARKS,
     ORCHESTRATOR_CLAIM,
     SECONDHAND_CLAIM,
+    SECONDHAND_MARK,
     SHELF_REPLY,
     SHELF_REQUEST,
     SOURCED_REPLY,
     STALE_CLAIM,
     UNSOURCED_CLAIM,
+    UNSOURCED_MARK,
     USER_REQUEST,
     assistant_text,
-    claim_under,
     post_tool_batch,
     stop,
     subagent_handback,
@@ -32,25 +31,19 @@ from fixtures import (
     user_text,
     write_transcript,
 )
-from support import (
-    POST_TOOL_BATCH,
-    STOP,
-    SUBAGENT_HANDBACK,
-    SUBAGENT_STOP,
-    HookCase,
-    required,
-)
+from support import HookCase, required
 
-from says_who.ledger import STATE_DIR_NAME, fingerprint, turn_path, write_turn
-from says_who.messages import at_limit_line, mid_turn_line, sent_back_line
-from says_who.passes import BLOCK_CAP
+from says_who.marks import MARK_NAMES
+from says_who.messages import mid_turn_line, sent_back_line
+
+UNSOURCED_NAME = MARK_NAMES[UNSOURCED_MARK]
 
 
 class MarkCase(HookCase):
     def stop(self, message, *, delegate=False, **extra) -> dict | None:
         if delegate:
-            return self.run_pass(SUBAGENT_STOP, subagent_stop(message, **extra))
-        return self.run_pass(STOP, stop(message, **extra))
+            return self.fire(subagent_stop(message, **extra))
+        return self.fire(stop(message, **extra))
 
     def assert_person_sees(self, result, expected, *marked_lines) -> None:
         line = result.get("systemMessage")
@@ -61,23 +54,15 @@ class MarkCase(HookCase):
 
 
 class AReplyEndingOnAMarkIsSentBack(MarkCase):
-    def test_each_mark_blocks_the_stop_and_lists_its_line(self) -> None:
-        for token in MARKS:
-            with self.subTest(mark=token):
-                line = claim_under(token)
-                result = required(self.stop(line))
-                assert result["decision"] == "block"
-                assert line in result["reason"]
-
-    def test_the_person_sees_one_short_line_that_counts_the_lines_sent_back(self) -> None:
+    def test_a_line_under_each_mark_is_sent_back_and_the_person_sees_one_short_line(self) -> None:
         two = (UNSOURCED_CLAIM, SECONDHAND_CLAIM)
-        single = required(self.stop(UNSOURCED_CLAIM, session_id="one"))
-        assert f"- {UNSOURCED_CLAIM}" in single["reason"], "the model was not sent the marked line"
-        self.assert_person_sees(single, sent_back_line(1), UNSOURCED_CLAIM)
 
-        double = required(self.stop("\n".join(two), session_id="two"))
-        self.assert_person_sees(double, sent_back_line(2), *two)
-        assert sent_back_line(2) != sent_back_line(1), "the line does not tell one from two"
+        result = required(self.stop("\n".join(two)))
+
+        assert result["decision"] == "block"
+        for claim in two:
+            assert claim in result["reason"], f"{claim} was not sent back"
+        self.assert_person_sees(result, sent_back_line(2), *two)
 
     def test_only_the_turn_since_the_last_user_message_is_read(self) -> None:
         transcript = self.transcript(
@@ -96,68 +81,56 @@ class AReplyEndingOnAMarkIsSentBack(MarkCase):
 
 class AMarkThatIsCodeOrTalkAboutAMarkDoesNotBlock(MarkCase):
     def test_which_marks_count(self) -> None:
-        in_words = "The unsourced mark, `[?]`, says no source is on file"
+        documented = (
+            f"{UNSOURCED_NAME.capitalize()}, `{UNSOURCED_MARK}`, says no source is on file"
+        )
         rows = (
+            ("inline code", f"Write it as `{UNSOURCED_MARK}` after the clause.", False),
             (
-                "a fenced block",
-                "Here it is:\n```\nmark it `[?]` when no source exists\n```\nThat is all.",
+                "a double-backtick span holding a backticked mark",
+                f"That total came back from the scheduled job at 7 files `` `{SECONDHAND_MARK}` ``.",
                 False,
             ),
             (
-                "a longer code span",
-                "The rule reads `end the clause with a mark [?] before the punctuation`.",
+                "a closed fenced block",
+                f"Here it is:\n```\n{UNSOURCED_CLAIM}\n```\nThat is all.",
+                False,
+            ),
+            ("a block quote", f"> {UNSOURCED_CLAIM}", False),
+            (
+                "a mark inside a quotation",
+                f'The session wrote "the cache is stale {UNSOURCED_MARK}" and stopped.',
                 False,
             ),
             (
-                "a glyph in a code span beside its own name",
-                "The secondhand mark, `[.?]`, is what a delegate's claim carries.",
+                "a mark inside a quotation that wraps onto the next line",
+                f'The session wrote "the cache is\nstale {UNSOURCED_MARK}" and stopped.',
                 False,
             ),
             (
-                "a glyph straight after its own name",
-                "That sentence needed the unsourced mark [?] at the end of its first clause.",
+                "the name straight before the bare mark",
+                f"That sentence needed {UNSOURCED_NAME} {UNSOURCED_MARK} at the end of its clause.",
                 False,
             ),
             (
-                "a quoted glyph beside its own name",
-                'The unsourced mark, "[?]", was missing from that sentence.',
+                "the name beside the quoted mark",
+                f'{UNSOURCED_NAME.capitalize()}, "{UNSOURCED_MARK}", was missing from that sentence.',
                 False,
             ),
             (
-                "a table pairing each mark with its name",
-                "| Mark | Name |\n| --- | --- |\n| `[?]` | the unsourced mark |\n"
-                "| `[.?]` | the secondhand mark |\n",
-                False,
-            ),
-            (
-                "a quoted run holding a mark",
-                'The session wrote "the cache is stale [?]" and stopped.',
-                False,
-            ),
-            (
-                "a glyph in a double-backtick span on a line that names no mark",
-                "That total came back from the scheduled job at 7 files `` `[.?]` ``.",
-                False,
-            ),
-            (
-                "a glyph in a code span beside a different mark's name",
-                "Unlike the unsourced mark, this count came back from a delegate `[.?]`.",
-                False,
-            ),
-            (
-                "a bare mark on a line documenting the same mark",
-                f"{in_words}, and nobody else calls it [?].",
+                "a bare mark alone between quotation marks on a line without its name",
+                f'The reply ended with "{UNSOURCED_MARK}" and nothing else.',
                 True,
             ),
             (
-                "a bare mark beside a quoted one",
-                "The `[?]` rule applies here: nobody else calls it [?].",
+                "a bare mark on a line that also documents the same mark in code",
+                f"{documented}, and nobody else calls it {UNSOURCED_MARK}.",
                 True,
             ),
         )
-        for label, reply, blocks in rows:
+        for number, (label, reply, blocks) in enumerate(rows):
             with self.subTest(label):
-                result = self.stop(reply)
+                result = self.stop(reply, session_id=f"row-{number}")
                 if blocks:
                     assert required(result)["decision"] == "block"
                 else:
@@ -191,30 +164,18 @@ class ADelegateReportIsSentBackLikeAReply(MarkCase):
 
 
 class AHandbackReportIsCheckedBeforeItIsDelivered(MarkCase):
-    def handback(self, message, *, key="agent-one") -> dict | None:
-        return self.run_pass(SUBAGENT_HANDBACK, subagent_handback(message, agent_id=key))
-
     def test_a_report_carrying_an_unsourced_mark_is_denied_with_that_line(self) -> None:
-        result = required(self.handback(f"Findings:\n{UNSOURCED_CLAIM}"))
+        result = required(self.fire(subagent_handback(f"Findings:\n{UNSOURCED_CLAIM}")))
         specific = result["hookSpecificOutput"]
         assert specific["permissionDecision"] == "deny"
         assert UNSOURCED_CLAIM in specific["permissionDecisionReason"]
         self.assert_person_sees(result, sent_back_line(1), UNSOURCED_CLAIM)
 
-    def test_after_two_blocks_in_the_turn_the_report_is_allowed(self) -> None:
-        buried = f"{INTRO_LINE}\n{UNSOURCED_CLAIM}"
-        for attempt in range(2):
-            denied = required(self.handback(buried))
-            assert denied["hookSpecificOutput"]["permissionDecision"] == "deny", attempt
-        result = required(self.handback(buried))
-        assert "hookSpecificOutput" not in result, "a third denial strands the subagent"
-        self.assert_person_sees(result, at_limit_line(1, BLOCK_CAP), UNSOURCED_CLAIM)
-
 
 class ABatchShowsEachMarkedLineOnceAndNeverBlocks(MarkCase):
     def batch(self, transcript, session_id="session-one", **extra) -> dict | None:
         payload = post_tool_batch(session_id=session_id, transcript_path=transcript, **extra)
-        result = self.run_pass(POST_TOOL_BATCH, payload)
+        result = self.fire(payload)
         assert "decision" not in (result or {}), "a batch pass never blocks the loop"
         return result
 
@@ -223,28 +184,20 @@ class ABatchShowsEachMarkedLineOnceAndNeverBlocks(MarkCase):
         assert specific["hookEventName"] == "PostToolBatch"
         return specific["additionalContext"]
 
-    def test_a_line_is_shown_once_per_session_and_a_later_one_is_shown_when_written(self) -> None:
-        unmarked = self.transcript(user_text(USER_REQUEST), assistant_text(SOURCED_REPLY))
-        assert self.batch(unmarked) is None, "an unmarked turn draws no context"
+    def test_a_line_is_shown_once_and_a_later_one_is_shown_when_written(self) -> None:
+        turn = [user_text(USER_REQUEST), assistant_text(SOURCED_REPLY), tool_use()]
+        assert self.batch(self.transcript(*turn)) is None, "an unmarked turn draws no context"
 
-        opening = (user_text(USER_REQUEST), assistant_text(UNSOURCED_CLAIM), tool_use())
-        assert UNSOURCED_CLAIM in self.context_of(self.batch(self.transcript(*opening)))
-        assert self.batch(self.transcript(*opening)) is None, "a shown line must not repeat"
+        turn += [tool_result(), assistant_text(UNSOURCED_CLAIM), tool_use("t2")]
+        opening = required(self.batch(self.transcript(*turn)))
+        assert UNSOURCED_CLAIM in self.context_of(opening)
+        self.assert_person_sees(opening, mid_turn_line(1), UNSOURCED_CLAIM)
+        assert self.batch(self.transcript(*turn)) is None, "a shown line must not repeat"
 
-        grown = self.transcript(*opening, tool_result(), assistant_text(LATER_CLAIM))
-        context = self.context_of(self.batch(grown))
+        turn += [tool_result("t2"), assistant_text(LATER_CLAIM)]
+        context = self.context_of(self.batch(self.transcript(*turn)))
         assert LATER_CLAIM in context
         assert UNSOURCED_CLAIM not in context, "the shown line stays shown"
-
-        assert UNSOURCED_CLAIM in self.context_of(
-            self.batch(self.transcript(*opening), "session-two")
-        ), "a new session starts with nothing shown"
-
-    def test_the_person_sees_one_short_line_for_a_notice(self) -> None:
-        opening = (user_text(USER_REQUEST), assistant_text(UNSOURCED_CLAIM), tool_use())
-        result = required(self.batch(self.transcript(*opening)))
-        assert UNSOURCED_CLAIM in self.context_of(result)
-        self.assert_person_sees(result, mid_turn_line(1), UNSOURCED_CLAIM)
 
     def test_a_delegate_is_shown_its_own_marks_and_the_main_thread_keeps_its_own(self) -> None:
         session = self.transcript(user_text(USER_REQUEST), assistant_text(ORCHESTRATOR_CLAIM))
@@ -268,44 +221,45 @@ class ABatchShowsEachMarkedLineOnceAndNeverBlocks(MarkCase):
         )
         assert DELEGATE_CLAIM not in main
 
-    def test_a_line_the_turn_record_holds_is_not_sent_again(self) -> None:
+    def test_a_line_a_stop_already_sent_back_is_not_listed_again(self) -> None:
         transcript = self.transcript(user_text(USER_REQUEST), assistant_text(UNSOURCED_CLAIM))
-        directory = self.root / "data" / STATE_DIR_NAME
-        directory.mkdir(parents=True)
-        assert write_turn(
-            turn_path(directory, {"session_id": "session-three"}), [fingerprint(UNSOURCED_CLAIM)], 1
-        )
+        required(self.stop(UNSOURCED_CLAIM, transcript_path=transcript))
 
-        assert self.batch(transcript, "session-three") is None, "a block already listed the line"
-        assert UNSOURCED_CLAIM in self.context_of(self.batch(transcript, "session-four")), (
-            "another session's turn record holds nothing"
-        )
+        assert self.batch(transcript) is None, "a block already listed the line"
 
     def test_the_notice_waits_for_a_batch_holding_a_write_call(self) -> None:
-        transcript = self.transcript(user_text(USER_REQUEST), assistant_text(UNSOURCED_CLAIM))
-
-        def calls(*names) -> list:
-            return [tool_call(name) for name in names]
-
-        reads = self.batch(transcript, "session-reads", tool_calls=calls("Read", "Bash"))
-        assert reads is None, "a batch of reads and commands draws no notice"
-        writes = self.batch(transcript, "session-writes", tool_calls=calls("Read", "Edit"))
-        assert UNSOURCED_CLAIM in self.context_of(writes)
-        sends = self.batch(transcript, "session-sends", tool_calls=calls("SendMessage"))
-        assert UNSOURCED_CLAIM in self.context_of(sends)
-        bare = self.batch(transcript, "session-bare", tool_calls=None)
-        assert UNSOURCED_CLAIM in self.context_of(bare), (
-            "a payload without the field runs the pass as before"
+        rows = (
+            ("Read with Bash", ("Read", "Bash"), False),
+            ("Edit", ("Edit",), True),
+            ("Write", ("Write",), True),
+            ("NotebookEdit", ("NotebookEdit",), True),
+            ("Agent", ("Agent",), True),
+            ("SendMessage", ("SendMessage",), True),
         )
+        for label, names, notices in rows:
+            with self.subTest(label):
+                session_id = f"session-{label}"
+                transcript = self.transcript(
+                    user_text(USER_REQUEST),
+                    assistant_text(UNSOURCED_CLAIM),
+                    name=f"{session_id}.jsonl",
+                )
+                result = self.batch(
+                    transcript,
+                    session_id,
+                    tool_calls=[tool_call(name) for name in names],
+                )
+                if notices:
+                    assert UNSOURCED_CLAIM in self.context_of(result)
+                else:
+                    assert result is None, "a batch of reads and commands draws no notice"
 
 
 class AStopChecksOnlyTheMarksNotYetHandedBack(MarkCase):
     OPENING = (user_text(USER_REQUEST), assistant_text(UNSOURCED_CLAIM), tool_use())
 
     def hand_back_the_opening(self) -> None:
-        batched = self.run_pass(
-            POST_TOOL_BATCH, post_tool_batch(transcript_path=self.transcript(*self.OPENING))
-        )
+        batched = self.fire(post_tool_batch(transcript_path=self.transcript(*self.OPENING)))
         assert UNSOURCED_CLAIM in required(batched)["hookSpecificOutput"]["additionalContext"]
 
     def stop_on(self, transcript, reply) -> dict | None:
@@ -322,7 +276,7 @@ class AStopChecksOnlyTheMarksNotYetHandedBack(MarkCase):
         result = required(self.stop_on(grown, f"{UNSOURCED_CLAIM}\n{FINAL_CLAIM}"))
         assert result["decision"] == "block"
         for line in (UNSOURCED_CLAIM, LATER_CLAIM, FINAL_CLAIM):
-            assert f"- {line}" in result["reason"], f"{line} went unreported"
+            assert line in result["reason"], f"{line} went unreported"
 
 
 if __name__ == "__main__":

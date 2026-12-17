@@ -8,9 +8,8 @@ import unittest
 from fixtures import session_start
 from support import (
     HOOK_TIMEOUT,
-    SESSION_START,
     isolated_environment,
-    run_hook_command,
+    run_wired_command,
     scratch_directory,
     write_program,
 )
@@ -21,7 +20,7 @@ from says_who.delivery import rule_text
 class AFolderTheSessionOpensRunsNoneOfItsOwnCode(unittest.TestCase):
     def setUp(self) -> None:
         root = scratch_directory(self)
-        self.home = root / "home"
+        self.root = root
         self.opened = root / "opened"
         self.ran = root / "ran.txt"
         self.system = root / "system"
@@ -55,12 +54,12 @@ class AFolderTheSessionOpensRunsNoneOfItsOwnCode(unittest.TestCase):
             with self.subTest(label):
                 self.ran.unlink(missing_ok=True)
                 environment = {
-                    **isolated_environment(self.home, path_dirs=[system]),
+                    **isolated_environment(self.root, path=system),
                     **planted,
                 }
 
-                result = run_hook_command(
-                    SESSION_START,
+                result = run_wired_command(
+                    "SessionStart",
                     json.dumps(session_start()),
                     env=environment,
                     cwd=self.opened,

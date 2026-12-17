@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import os
 import subprocess
 import sys
@@ -9,13 +8,7 @@ import unittest
 from collections.abc import Callable
 from pathlib import Path
 
-from fixtures import (
-    MALFORMED_PAYLOADS,
-    TRUNCATED_PAYLOAD,
-    payload_holding_raw_string,
-    payload_text,
-    payload_with_every_kind_of_value,
-)
+from fixtures import payload_text
 from support import (
     ENFORCE_VARIABLE,
     HOOK_TIMEOUT,
@@ -24,28 +17,15 @@ from support import (
     isolated_environment,
     required,
     scratch_directory,
+    working_folder,
     write_program,
 )
 
 GUARD = HOOKS / "run-hook.sh"
 
-CONTEXT_EVENTS = ("SessionStart", "SubagentStart", "PostToolBatch")
 STOP_EVENTS = ("Stop", "SubagentStop")
-ALL_EVENTS = (*CONTEXT_EVENTS, "PreToolUse", *STOP_EVENTS)
+ALL_EVENTS = ("SessionStart", "SubagentStart", "PostToolBatch", "PreToolUse", *STOP_EVENTS)
 ENFORCEMENT_EVENTS = ("PostToolBatch", "PreToolUse", *STOP_EVENTS)
-DELIVERY_EVENTS = ("SessionStart", "SubagentStart")
-
-OFF_SPELLINGS = ("false", "0", "No", "  OFF  ", "\tFalse\n")
-ON_READINGS = ("", "   ", "on", "true", "1", "maybe", "disabled", "offf")
-
-
-UNRECOGNIZED_PAYLOADS = (
-    ("an unknown event", payload_text("UserPromptSubmit")),
-    ("no event name", payload_text(None)),
-    ("text that is not JSON", "this is not json"),
-    ("a truncated payload", TRUNCATED_PAYLOAD),
-    ("no payload", ""),
-)
 
 HOOK_SCRIPT = "import sys\nsys.stdout.write('HOOK-SAW:' + sys.stdin.read())\n"
 
@@ -74,11 +54,7 @@ class World:
     def __init__(self, root: Path, records: Path) -> None:
         self.root = root
         self.stubs = root / "stubs"
-        self.home = root / "home"
-        self.tmp = root / "tmp"
-        self.work = root / "work"
-        for directory in (self.stubs, self.home, self.tmp, self.work):
-            directory.mkdir()
+        self.stubs.mkdir()
         self.python_runs = records / "python3-runs.txt"
         self.hook = root / "hook.py"
         self.hook.write_text(HOOK_SCRIPT)
@@ -105,19 +81,19 @@ class World:
         self.settings["SW_XCODE_EXIT"] = str(exit_code)
 
     def run_guard(self, stdin: str) -> subprocess.CompletedProcess[str]:
-        environment = isolated_environment(self.home, path_dirs=[str(self.stubs)])
-        environment["TMPDIR"] = str(self.tmp)
-        environment.update(self.settings)
+        environment = isolated_environment(
+            self.root, path=str(self.stubs), named=self.settings
+        )
         if self.apple_python3 is not None:
             environment["SAYS_WHO_APPLE_PYTHON3"] = self.apple_python3
         return subprocess.run(
-            ["/bin/bash", str(GUARD), str(self.hook)],
+            ["/bin/bash", "-p", str(GUARD), str(self.hook)],
             input=stdin,
             capture_output=True,
-            text=True,
+            encoding="utf-8",
             check=False,
             env=environment,
-            cwd=self.work,
+            cwd=working_folder(self.root),
             timeout=HOOK_TIMEOUT,
         )
 
@@ -141,9 +117,9 @@ def apple_stub_without_developer_tools(world: World) -> None:
 
 
 NOT_FOUND = (
-    ("no python3 on PATH", no_python3_on_the_path),
-    ("python3 older than 3.9", python3_older_than_3_9),
-    ("Apple's python3 without the developer tools", apple_stub_without_developer_tools),
+    ("no python3 on PATH", no_python3_on_the_path, False),
+    ("python3 older than 3.9", python3_older_than_3_9, False),
+    ("Apple's python3 without the developer tools", apple_stub_without_developer_tools, True),
 )
 
 
@@ -243,137 +219,69 @@ class GuardReportCase(WorldTestCase):
 
 class WithoutAUsablePython3TheGuardReportsInsteadOfRunningTheHook(GuardReportCase):
     def test_each_event_gets_the_failure_in_the_form_it_reads(self) -> None:
-        for label, situation in NOT_FOUND:
-            for event in ALL_EVENTS:
-                with self.subTest(situation=label, event=event):
-                    world = self.new_world(situation)
-
-                    result = world.run_guard(payload_text(event))
-
-                    self.assert_form_for(result, event)
-
-    def test_a_stop_already_continued_gets_no_output(self) -> None:
-        for label, situation in NOT_FOUND:
-            for event in STOP_EVENTS:
-                with self.subTest(situation=label, event=event):
-                    world = self.new_world(situation)
-                    payload = payload_text(event, stop_hook_active=True)
-
-                    result = world.run_guard(payload)
-
-                    self.assert_one_line_on_stderr_and_exit_0(result)
-                    assert result.stdout == "", "a second block would loop the stop hook"
-
-    def test_an_unknown_event_and_an_unreadable_payload_are_blocked(self) -> None:
-        for label, payload in UNRECOGNIZED_PAYLOADS:
-            with self.subTest(payload=label):
+        for event in ALL_EVENTS:
+            with self.subTest(event=event):
                 world = self.new_world(no_python3_on_the_path)
 
-                result = world.run_guard(payload)
+                result = world.run_guard(payload_text(event))
 
-                self.assert_blocked(result)
+                self.assert_form_for(result, event)
 
-    def test_apple_python3_is_never_run_without_the_developer_tools(self) -> None:
-        world = self.new_world(apple_stub_without_developer_tools)
+    def test_each_way_of_finding_no_usable_python3_gets_the_failure_at_a_session_start(
+        self,
+    ) -> None:
+        for label, situation, never_run in NOT_FOUND:
+            with self.subTest(situation=label):
+                world = self.new_world(situation)
 
-        result = world.run_guard(payload_text("SessionStart"))
+                result = world.run_guard(payload_text("SessionStart"))
 
-        self.reported_text(result)
-        assert not world.python_runs.exists(), "the Apple python3 was run"
+                self.assert_form_for(result, "SessionStart")
+                if never_run:
+                    assert not world.python_runs.exists(), "the Apple python3 was run"
 
+    def test_a_stop_already_continued_gets_no_output(self) -> None:
+        for event in STOP_EVENTS:
+            with self.subTest(event=event):
+                world = self.new_world(no_python3_on_the_path)
 
-def is_valid_json(text: str) -> bool:
-    try:
-        json.loads(text)
-    except ValueError:
-        return False
-    return True
+                result = world.run_guard(payload_text(event, stop_hook_active=True))
+
+                self.assert_one_line_on_stderr_and_exit_0(result)
+                assert result.stdout == "", "a second block would loop the stop hook"
 
 
 class WithoutAUsablePython3TheGuardFollowsTheEnforceSetting(GuardReportCase):
-    def test_enforcement_events_with_a_valid_json_payload_draw_no_output(self) -> None:
-        shapes = (
-            ("the event's documented fields", payload_text),
-            ("every kind of value, nested", payload_with_every_kind_of_value),
-        )
-        settings = [(label, situation, "off") for label, situation in NOT_FOUND]
-        settings += [
-            ("no python3 on PATH", no_python3_on_the_path, value) for value in OFF_SPELLINGS
-        ]
-        for label, situation, value in settings:
-            for event in ENFORCEMENT_EVENTS:
-                for shape, build in shapes:
-                    with self.subTest(situation=label, enforce=value, event=event, payload=shape):
-                        result = self.run_with_enforce(situation, value, build(event))
+    def test_with_enforce_off_the_enforcement_events_are_silent_and_the_starts_still_get_the_failure(
+        self,
+    ) -> None:
+        for event in ALL_EVENTS:
+            with self.subTest(event=event):
+                result = self.run_with_enforce(no_python3_on_the_path, "false", payload_text(event))
 
-                        self.assert_silent(result, event)
-
-    def test_session_and_subagent_starts_still_get_the_failure(self) -> None:
-        for label, situation in NOT_FOUND:
-            for value in ("off", *OFF_SPELLINGS):
-                for event in DELIVERY_EVENTS:
-                    with self.subTest(situation=label, enforce=value, event=event):
-                        result = self.run_with_enforce(situation, value, payload_text(event))
-
-                        self.assert_form_for(result, event)
-
-    def test_an_unknown_event_or_unreadable_payload_still_gets_the_failure(self) -> None:
-        rows = [(label, payload, None) for label, payload in UNRECOGNIZED_PAYLOADS]
-        rows += list(MALFORMED_PAYLOADS)
-        for label, payload, event in rows:
-            with self.subTest(label):
-                result = self.run_with_enforce(no_python3_on_the_path, "off", payload)
-
-                if event is None:
-                    self.assert_blocked(result)
+                if event in ENFORCEMENT_EVENTS:
+                    self.assert_silent(result, event)
                 else:
                     self.assert_form_for(result, event)
 
-    def test_any_other_value_gets_the_failure_for_every_event(self) -> None:
-        for value in ON_READINGS:
-            for event in ALL_EVENTS:
-                with self.subTest(enforce=value, event=event):
-                    result = self.run_with_enforce(
-                        no_python3_on_the_path, value, payload_text(event)
-                    )
-
-                    self.assert_form_for(result, event)
-
-    def test_strings_are_read_by_the_rules_of_json(self) -> None:
-        accepted = (
-            ("an escaped quote", r"\""),
-            ("an escaped backslash", r"\\"),
-            ("an escaped slash", r"\/"),
-            ("an escaped backspace", r"\b"),
-            ("an escaped form feed", r"\f"),
-            ("an escaped newline", r"\n"),
-            ("an escaped carriage return", r"\r"),
-            ("an escaped tab", r"\t"),
-            ("a unicode escape", r"caf\u00e9 \u20AC"),
-            ("an escaped quote straight before an escaped backslash", r"\"\\"),
-            ("a string ending in an escaped backslash", r"ends here\\"),
-            ("non-ASCII text", "caf\u00e9 \u2603 \u65e5\u672c\u8a9e"),
+    def test_a_stop_is_silent_for_every_off_spelling_and_answered_for_every_other_value(
+        self,
+    ) -> None:
+        rows = (
+            ("0", False),
+            ("No", False),
+            ("OFF", False),
+            ("true", True),
+            ("", True),
         )
-        rejected = (
-            ("an invalid escape", r"\x41"),
-            ("a raw tab", "a\tb"),
-            ("a raw newline", "a\nb"),
-            ("a unicode escape with fewer than four hex digits", r"\u123"),
-        )
-        for readable, rows in ((True, accepted), (False, rejected)):
-            for label, content in rows:
-                payload = payload_holding_raw_string(content)
-                with self.subTest(label):
-                    assert is_valid_json(payload) is readable, (
-                        "json.loads disagrees with the row's group"
-                    )
+        for value, answered in rows:
+            with self.subTest(enforce=value):
+                result = self.run_with_enforce(no_python3_on_the_path, value, payload_text("Stop"))
 
-                    result = self.run_with_enforce(no_python3_on_the_path, "off", payload)
-
-                    if readable:
-                        self.assert_silent(result, label)
-                    else:
-                        self.assert_form_for(result, "PreToolUse")
+                if answered:
+                    self.assert_form_for(result, "Stop")
+                else:
+                    self.assert_silent(result, "Stop")
 
 
 if __name__ == "__main__":

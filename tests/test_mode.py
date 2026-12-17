@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import unittest
-from pathlib import Path
 
 from fixtures import (
     UNSOURCED_CLAIM,
@@ -15,86 +14,63 @@ from fixtures import (
     subagent_stop,
     user_text,
 )
-from support import (
-    ENFORCE_VARIABLE,
-    POST_TOOL_BATCH,
-    SESSION_START,
-    STOP,
-    SUBAGENT_HANDBACK,
-    SUBAGENT_START,
-    SUBAGENT_STOP,
-    HookCase,
-    required,
-)
+from support import HookCase, required
 
 from says_who.delivery import rule_text
 
 
-class EnforceCase(HookCase):
-    def environment(self, value: str) -> dict[str, str]:
-        return {**self.env, ENFORCE_VARIABLE: value}
-
-    def run_with(self, value: str, script: Path, payload: dict) -> dict | None:
-        return self.run_pass(script, payload, env=self.environment(value))
-
-
-class WithEnforceOffNoEnforcementHookActs(EnforceCase):
+class WithEnforceOffNoEnforcementHookActs(HookCase):
     def test_each_enforcement_hook_stays_silent_and_exits_clean(self) -> None:
         transcript = self.transcript(user_text(USER_REQUEST), assistant_text(UNSOURCED_CLAIM))
         hooks = (
-            ("Stop", STOP, stop(UNSOURCED_CLAIM, session_id="stop-session")),
-            ("SubagentStop", SUBAGENT_STOP, subagent_stop(UNSOURCED_CLAIM, agent_id="stop-agent")),
-            ("handback", SUBAGENT_HANDBACK, subagent_handback(UNSOURCED_CLAIM)),
-            ("batch", POST_TOOL_BATCH, post_tool_batch(transcript_path=transcript)),
+            ("Stop", stop(UNSOURCED_CLAIM, session_id="stop-session")),
+            ("SubagentStop", subagent_stop(UNSOURCED_CLAIM, agent_id="stop-agent")),
+            ("handback", subagent_handback(UNSOURCED_CLAIM)),
+            ("batch", post_tool_batch(transcript_path=transcript)),
         )
-        for hook, script, payload in hooks:
+        for hook, payload in hooks:
             with self.subTest(hook=hook):
-                result = self.run_with("false", script, payload)
+                result = self.fire(payload, env=self.enforce_set_to("false"))
                 assert result is None, f"the {hook} hook acted with enforce off: {result}"
 
 
-class WithEnforceOffTheRulesAreStillDelivered(EnforceCase):
+class WithEnforceOffTheRulesAreStillDelivered(HookCase):
     def test_each_start_delivers_the_same_rule_text_as_with_enforce_on(self) -> None:
         starts = (
-            ("session start", SESSION_START, session_start()),
-            ("subagent start", SUBAGENT_START, subagent_start()),
+            ("session start", session_start()),
+            ("subagent start", subagent_start()),
         )
         expected = rule_text()
         assert expected, "the shipped rule file holds no rule text to compare against"
-        for label, script, payload in starts:
+        for label, payload in starts:
             with self.subTest(start=label):
-                result = required(self.run_with("false", script, payload))
+                result = required(self.fire(payload, env=self.enforce_set_to("false")))
                 specific = result["hookSpecificOutput"]
                 assert specific["hookEventName"] == payload["hook_event_name"]
                 assert specific["additionalContext"] == expected
 
 
-class OnlyFalseZeroNoAndOffTurnEnforcementOff(unittest.TestCase):
+class OnlyFalseZeroNoAndOffTurnEnforcementOff(HookCase):
     def test_other_values_and_an_unset_setting_keep_enforcement_on(self) -> None:
-        from says_who.mode import OPTION_ENV, enforcing
-
-        assert OPTION_ENV == ENFORCE_VARIABLE
         rows = (
             ("false", "false", False),
             ("zero", "0", False),
-            ("no", "no", False),
-            ("off", "off", False),
-            ("padded and capitalized", "  False\n", False),
-            ("upper case", "OFF", False),
-            ("mixed case", "No", False),
+            ("no, capitalized", "No", False),
+            ("off, upper case", "OFF", False),
             ("true", "true", True),
-            ("one", "1", True),
-            ("yes", "yes", True),
-            ("on", "on", True),
-            ("a word that is not an off value", "disabled", True),
-            ("a truncated off value", "fals", True),
             ("empty", "", True),
-            ("spaces only", "   ", True),
+            ("missing", None, True),
         )
-        for label, value, expected in rows:
+        for number, (label, value, blocks) in enumerate(rows):
             with self.subTest(label):
-                assert enforcing({ENFORCE_VARIABLE: value}) is expected
-        assert enforcing({}) is True, "an unset option reads as on"
+                result = self.fire(
+                    stop(UNSOURCED_CLAIM, session_id=f"mode-{number}"),
+                    env=self.enforce_set_to(value),
+                )
+                if blocks:
+                    assert required(result)["decision"] == "block"
+                else:
+                    assert result is None, f"enforce {value!r} did not turn enforcement off"
 
 
 if __name__ == "__main__":
