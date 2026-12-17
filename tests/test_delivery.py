@@ -2,8 +2,10 @@
 
     uv run --no-project --python 3.14 python -m unittest discover -s tests -p test_delivery.py -v
 
-https://github.com/synapseradio/says-who/blob/main/README.md promises rule text at every session start and subagent start, from
-a plugin that reads none of the user's configuration.
+README.md, "How it works", says each session and each helper agent receives the
+rule text when it starts. The tests hold that each start delivers the shipped
+rule body into the model's context from an empty home folder and no plugin
+data folder, and that hooks.json wires both starts to a local command.
 """
 
 import json
@@ -12,6 +14,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from fixtures import session_start, subagent_start
 from support import PLUGIN_ROOT, SESSION_START, SUBAGENT_START, isolated_environment, run_hook
 
 from says_who.delivery import RULE_BODY
@@ -47,17 +50,9 @@ class TheHookDeliversTheShippedRuleOnEveryStart(unittest.TestCase):
 
     def test_each_start_delivers_the_rule_body_into_the_models_context_only(self) -> None:
         starts = (
-            (
-                "a session start",
-                SESSION_START,
-                {"hook_event_name": "SessionStart", "source": "startup"},
-            ),
-            (
-                "a start after a compaction",
-                SESSION_START,
-                {"hook_event_name": "SessionStart", "source": "compact"},
-            ),
-            ("a subagent start", SUBAGENT_START, {"hook_event_name": "SubagentStart"}),
+            ("a session start", SESSION_START, session_start(source="startup")),
+            ("a start after a compaction", SESSION_START, session_start(source="compact")),
+            ("a subagent start", SUBAGENT_START, subagent_start()),
         )
         for label, script, payload in starts:
             with self.subTest(start=label), tempfile.TemporaryDirectory() as scratch:

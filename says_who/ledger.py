@@ -1,12 +1,12 @@
 """The records of what the passes have reported, and of what a turn has blocked."""
 
+from __future__ import annotations
+
 import hashlib
 import json
 import os
-import tempfile
 from pathlib import Path
 
-STATE_ENV = "SAYS_WHO_STATE_DIR"
 PLUGIN_DATA_ENV = "CLAUDE_PLUGIN_DATA"
 STATE_DIR_NAME = "verify-marks"
 STALE_SECONDS = 24 * 60 * 60
@@ -15,26 +15,24 @@ DIR_MODE = 0o700
 
 def fingerprint(line) -> str:
     """An identity for a line, carrying none of its text."""
-    return hashlib.sha256(line.encode("utf-8")).hexdigest()
+    return hashlib.sha256(line.encode("utf-8", errors="surrogatepass")).hexdigest()
 
 
-def state_dir() -> Path:
-    """The first location named: the override, the plugin's data directory, then temp.
+def state_dir() -> Path | None:
+    """The records' directory inside the plugin's data directory, or None where none is named.
 
     The harness sets PLUGIN_DATA_ENV to a directory that outlives a plugin
     update, per
     https://code.claude.com/docs/en/plugins-reference
     """
-    override = os.environ.get(STATE_ENV)
-    if override:
-        return Path(override)
     plugin_data = os.environ.get(PLUGIN_DATA_ENV)
-    if plugin_data:
-        return Path(plugin_data) / STATE_DIR_NAME
-    return Path(tempfile.gettempdir()) / f"says-who-{STATE_DIR_NAME}"
+    return Path(plugin_data) / STATE_DIR_NAME if plugin_data else None
 
 
-def state_path(directory, key) -> Path:
+def state_path(directory, key) -> Path | None:
+    """The record file for `key`, or None where `directory` is None."""
+    if directory is None:
+        return None
     safe = "".join(c for c in key if c.isalnum() or c in "-_")
     return directory / f"{safe or 'session'}.json"
 
@@ -49,7 +47,9 @@ def state_key(payload) -> str:
 
 
 def prepare(directory) -> bool:
-    """Make the directory, reporting whether it can be written."""
+    """Make the directory, reporting whether there is one to write in."""
+    if directory is None:
+        return False
     try:
         directory.mkdir(parents=True, exist_ok=True, mode=DIR_MODE)
     except OSError:
@@ -68,9 +68,11 @@ def prune(directory, now) -> None:
 
 def _read_json(path) -> object:
     """The value stored at `path`, or None where it is missing or unreadable."""
+    if path is None:
+        return None
     try:
         return json.loads(path.read_text())
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return None
 
 
@@ -98,8 +100,9 @@ def read_reported(path) -> list:
     return reported if isinstance(reported, list) else []
 
 
-def write_reported(path, reported) -> None:
-    _write_json(path, reported)
+def write_reported(path, reported) -> bool:
+    """Store the reported lines' fingerprints, reporting whether they were written."""
+    return _write_json(path, reported)
 
 
 def read_turn(path) -> tuple[list, int]:
@@ -121,6 +124,8 @@ def write_turn(path, sent, blocks) -> bool:
 
 def forget_turn(path) -> None:
     """Remove a turn's record, so the turn's next pass starts it over."""
+    if path is None:
+        return
     try:
         path.unlink(missing_ok=True)
     except OSError:

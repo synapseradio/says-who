@@ -13,6 +13,7 @@ from .templates import (
     PERSON_MID_TURN,
     PERSON_ONE_LINE,
     PERSON_SENT_BACK,
+    PERSON_UNSOURCED,
     SUBAGENT_RESPONSE,
     TOP_LEVEL_RESPONSE,
 )
@@ -51,6 +52,11 @@ def sent_back_line(count) -> str:
 def at_limit_line(count, cap) -> str:
     """The line the user sees when a pass finds `count` marked lines after `cap` blocks."""
     return _person_line(PERSON_AT_LIMIT, count, cap=cap)
+
+
+def unsourced_line(count) -> str:
+    """The line the user sees when a pass lets `count` marked lines stand with fewer blocks on record than the cap."""
+    return _person_line(PERSON_UNSOURCED, count)
 
 
 def mid_turn_line(count) -> str:

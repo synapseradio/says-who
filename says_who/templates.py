@@ -30,6 +30,7 @@ MARK_LISTINGS = "{mark_listings}"
 PERSON_ONE_LINE = "line"
 PERSON_MANY_LINES = "lines"
 PERSON_SENT_BACK = "says-who: {count} marked {lines} sent back for sources"
+PERSON_UNSOURCED = "says-who: {count} marked {lines} left unsourced"
 PERSON_AT_LIMIT = "says-who: {count} marked {lines} left unsourced after {cap} redos"
 PERSON_MID_TURN = "says-who: {count} marked {lines} noted mid-turn"
 

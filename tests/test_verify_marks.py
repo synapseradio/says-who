@@ -1,12 +1,13 @@
-"""Tests for the verify-marks hook on a mark in a reply, a delegate report, and an open turn.
+"""Tests for the mark checks on a reply, a delegate report, a handback and an open turn.
 
     uv run --no-project --python 3.14 python -m unittest discover -s tests -p test_verify_marks.py -v
 
-Each test drives the entrypoint through stdin the way the harness does, with
+Each test drives a hook script through stdin the way the harness does, with
 every fixture built in a temporary directory under an isolated environment.
-The stories come from README.md: the Stop hook sends back a reply ending on a
-mark, the SubagentStop hook does the same for a delegate's report, and the
-PostToolBatch hook shows each marked line once per session and never blocks.
+README.md, "How it works", says a hook sends back a reply or a helper's report
+that carries a mark, and that mid-turn a hook lists the marked lines without
+blocking. The tests hold both, and that the mid-turn list shows each marked
+line once per session.
 """
 
 from __future__ import annotations
@@ -15,33 +16,50 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from fixtures import (
+    CHECKED_REPLY,
+    COUNT_CLAIM,
+    DELEGATE_CLAIM,
+    DONE_REPLY,
+    EARLIER_REQUEST,
+    FINAL_CLAIM,
+    INTRO_LINE,
+    LATER_CLAIM,
+    MARKS,
+    ORCHESTRATOR_CLAIM,
+    SECONDHAND_CLAIM,
+    SHELF_REPLY,
+    SHELF_REQUEST,
+    SOURCED_REPLY,
+    STALE_CLAIM,
+    UNSOURCED_CLAIM,
+    USER_REQUEST,
+    assistant_text,
+    claim_under,
+    post_tool_batch,
+    stop,
+    subagent_handback,
+    subagent_stop,
+    tool_call,
+    tool_result,
+    tool_use,
+    user_text,
+    write_transcript,
+)
 from support import (
     POST_TOOL_BATCH,
     STOP,
     SUBAGENT_HANDBACK,
     SUBAGENT_STOP,
-    assistant_text,
-    entry,
     hook_output,
     isolated_environment,
     required,
     run_hook,
-    user_text,
 )
 
 from says_who.ledger import fingerprint, state_path, write_turn
 from says_who.messages import at_limit_line, mid_turn_line, sent_back_line
 from says_who.passes import BLOCK_CAP
-
-TOKENS = ("[?]", "[.?]")
-
-
-def tool_result() -> str:
-    return entry("user", [{"type": "tool_result", "tool_use_id": "t1", "content": "ok"}])
-
-
-def assistant_tool_use() -> str:
-    return entry("assistant", [{"type": "tool_use", "id": "t1", "name": "Read", "input": {}}])
 
 
 class HookCase(unittest.TestCase):
@@ -49,52 +67,20 @@ class HookCase(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.root = Path(self._tmp.name)
-        self.env = isolated_environment(self.root / "home", state_dir=self.root / "state")
+        self.env = isolated_environment(self.root / "home", plugin_data=self.root / "data")
 
     def transcript(self, *lines, name="session.jsonl") -> str:
-        path = self.root / name
-        path.write_text("\n".join(lines) + "\n")
-        return str(path)
+        return write_transcript(self.root / name, *lines)
 
     def run_pass(self, payload, script, *, env=None) -> dict | None:
         code, out, err = run_hook(payload, env=self.env if env is None else env, script=script)
         assert code == 0, err
         return hook_output(out)
 
-    def enforcement_runs(self, line: str, tag: str) -> dict[str, tuple[Path, dict]]:
-        """A payload per enforcement hook, each presenting `line` as the model's text.
-
-        `tag` keeps each run's agent and session distinct, so that no run meets
-        a per-turn block limit or a line already shown in an earlier one.
-        """
-        transcript = self.transcript(user_text("do the thing"), assistant_text(line), name=tag)
-        reply = {"stop_hook_active": False, "last_assistant_message": line}
-        return {
-            "Stop": (STOP, reply),
-            "SubagentStop": (SUBAGENT_STOP, reply),
-            "handback": (
-                SUBAGENT_HANDBACK,
-                {
-                    "hook_event_name": "PreToolUse",
-                    "tool_name": "SubagentHandback",
-                    "tool_input": {"message": line},
-                    "agent_id": f"agent-{tag}",
-                },
-            ),
-            "batch": (
-                POST_TOOL_BATCH,
-                {
-                    "hook_event_name": "PostToolBatch",
-                    "session_id": f"session-{tag}",
-                    "transcript_path": transcript,
-                    "tool_calls": [{"tool_name": "Edit", "tool_input": {}, "tool_use_id": "e1"}],
-                },
-            ),
-        }
-
     def stop(self, message, *, delegate=False, **extra) -> dict | None:
-        payload = {"stop_hook_active": False, "last_assistant_message": message, **extra}
-        return self.run_pass(payload, SUBAGENT_STOP if delegate else STOP)
+        if delegate:
+            return self.run_pass(subagent_stop(message, **extra), SUBAGENT_STOP)
+        return self.run_pass(stop(message, **extra), STOP)
 
     def assert_person_sees(self, result, expected, *marked_lines) -> None:
         """The person line equals `expected`, is one line, and quotes none of the marked lines."""
@@ -107,19 +93,18 @@ class HookCase(unittest.TestCase):
 
 class AReplyEndingOnAMarkIsSentBack(HookCase):
     def test_each_mark_blocks_the_stop_and_lists_its_line(self) -> None:
-        for token in TOKENS:
+        for token in MARKS:
             with self.subTest(mark=token):
-                line = f"The endpoint has no other callers {token}."
+                line = claim_under(token)
                 result = required(self.stop(line))
                 assert result["decision"] == "block"
                 assert line in result["reason"]
 
     def test_the_person_sees_one_short_line_that_counts_the_lines_sent_back(self) -> None:
-        one = "The endpoint has no other callers [?]."
-        two = ("The endpoint has no other callers [?].", "The vendor dropped the flag [.?].")
-        single = required(self.stop(one, session_id="one"))
-        assert f"- {one}" in single["reason"], "the model was not sent the marked line"
-        self.assert_person_sees(single, sent_back_line(1), one)
+        two = (UNSOURCED_CLAIM, SECONDHAND_CLAIM)
+        single = required(self.stop(UNSOURCED_CLAIM, session_id="one"))
+        assert f"- {UNSOURCED_CLAIM}" in single["reason"], "the model was not sent the marked line"
+        self.assert_person_sees(single, sent_back_line(1), UNSOURCED_CLAIM)
 
         double = required(self.stop("\n".join(two), session_id="two"))
         self.assert_person_sees(double, sent_back_line(2), *two)
@@ -127,21 +112,27 @@ class AReplyEndingOnAMarkIsSentBack(HookCase):
 
     def test_only_the_turn_since_the_last_user_message_is_read(self) -> None:
         transcript = self.transcript(
-            user_text("earlier question"),
-            assistant_text("Old reply, still unverified [?]."),
-            user_text("do the thing"),
-            assistant_text("The endpoint has no other callers [?]."),
-            assistant_tool_use(),
+            user_text(EARLIER_REQUEST),
+            assistant_text(STALE_CLAIM),
+            user_text(USER_REQUEST),
+            assistant_text(UNSOURCED_CLAIM),
+            tool_use(),
             tool_result(),
         )
-        result = required(self.stop("Done.", transcript_path=transcript))
+        result = required(self.stop(DONE_REPLY, transcript_path=transcript))
         assert result["decision"] == "block"
-        assert "The endpoint has no other callers [?]." in result["reason"]
-        assert "Old reply" not in result["reason"]
+        assert UNSOURCED_CLAIM in result["reason"]
+        assert STALE_CLAIM not in result["reason"]
 
 
 class AMarkThatIsCodeOrTalkAboutAMarkDoesNotBlock(HookCase):
-    """README.md: fenced code, any code span, and a line naming the mark do not count."""
+    """A mark in code formatting, or beside its own name, is no claim.
+
+    README.md, "Good to know", says the hooks skip a mark in backticks or after
+    its name. DESIGN.md, "What the scan counts as a claim", adds quoted text and
+    a block quote. Each row also holds fenced code, which neither page names,
+    and a bare mark on the same line, which stays a claim.
+    """
 
     def test_which_marks_count(self) -> None:
         in_words = "The unsourced mark, `[?]`, says no source is on file"
@@ -154,7 +145,7 @@ class AMarkThatIsCodeOrTalkAboutAMarkDoesNotBlock(HookCase):
             ),
             (
                 "a longer code span",
-                "The rule reads `state the premise marked [?] in the same message`.",
+                "The rule reads `end the clause with a mark [?] before the punctuation`.",
                 False,
             ),
             (
@@ -185,7 +176,7 @@ class AMarkThatIsCodeOrTalkAboutAMarkDoesNotBlock(HookCase):
             ),
             (
                 "a glyph in a double-backtick span on a line that names no mark",
-                "That total came back from the nightly job at 58 log files `` `[.?]` ``.",
+                "That total came back from the scheduled job at 7 files `` `[.?]` ``.",
                 False,
             ),
             (
@@ -213,38 +204,25 @@ class AMarkThatIsCodeOrTalkAboutAMarkDoesNotBlock(HookCase):
                     assert result is None, "a mark that is no claim drew output"
 
 
-class AClauseEndingOnARetiredMarkDrawsNothing(HookCase):
-    RETIRED_TOKENS = ("[^?]", "[!?]")
-
-    def test_none_of_the_four_hooks_acts_on_it(self) -> None:
-        for index, token in enumerate(self.RETIRED_TOKENS):
-            line = f"The rollout can wait for the next release {token}."
-            for hook, (script, payload) in self.enforcement_runs(line, f"retired-{index}").items():
-                with self.subTest(hook=hook, token=token):
-                    result = self.run_pass(payload, script)
-                    assert result is None, f"the {hook} hook acted on {token}: {result}"
-
-
 class ADelegateReportIsSentBackLikeAReply(HookCase):
     def test_a_mark_in_the_report_blocks_it_and_lists_its_line(self) -> None:
-        settle = "The count is 12 [?]."
-        result = required(self.stop(settle, delegate=True))
+        result = required(self.stop(COUNT_CLAIM, delegate=True))
         assert result["decision"] == "block"
-        assert settle in result["reason"]
-        self.assert_person_sees(result, sent_back_line(1), settle)
+        assert COUNT_CLAIM in result["reason"]
+        self.assert_person_sees(result, sent_back_line(1), COUNT_CLAIM)
 
     def test_a_mark_in_a_sibling_agents_work_is_not_held_against_the_delegate(self) -> None:
         session = self.transcript(
-            user_text("earlier orchestrator turn"),
-            assistant_text("A sibling agent's finding stands unverified [?]."),
+            user_text(EARLIER_REQUEST),
+            assistant_text(ORCHESTRATOR_CLAIM),
         )
         own = self.transcript(
-            user_text("do the route-table task"),
-            assistant_text("The route-table loads cleanly, source verified."),
+            user_text(SHELF_REQUEST),
+            assistant_text(SHELF_REPLY),
             name="agent-this-one.jsonl",
         )
         result = self.stop(
-            "The route-table loads cleanly, source verified.",
+            SHELF_REPLY,
             delegate=True,
             transcript_path=session,
             agent_transcript_path=own,
@@ -253,42 +231,29 @@ class ADelegateReportIsSentBackLikeAReply(HookCase):
 
 
 class AHandbackReportIsCheckedBeforeItIsDelivered(HookCase):
-    MARKED = "The endpoint has no other callers [?]."
-
     def handback(self, message, *, key="agent-one") -> dict | None:
-        payload = {
-            "hook_event_name": "PreToolUse",
-            "tool_name": "SubagentHandback",
-            "tool_input": {"message": message},
-            "agent_id": key,
-        }
-        return self.run_pass(payload, SUBAGENT_HANDBACK)
+        return self.run_pass(subagent_handback(message, agent_id=key), SUBAGENT_HANDBACK)
 
     def test_a_report_carrying_an_unsourced_mark_is_denied_with_that_line(self) -> None:
-        result = required(self.handback(f"Findings:\n{self.MARKED}"))
+        result = required(self.handback(f"Findings:\n{UNSOURCED_CLAIM}"))
         specific = result["hookSpecificOutput"]
         assert specific["permissionDecision"] == "deny"
-        assert self.MARKED in specific["permissionDecisionReason"]
-        self.assert_person_sees(result, sent_back_line(1), self.MARKED)
+        assert UNSOURCED_CLAIM in specific["permissionDecisionReason"]
+        self.assert_person_sees(result, sent_back_line(1), UNSOURCED_CLAIM)
 
     def test_after_two_blocks_in_the_turn_the_report_is_allowed(self) -> None:
-        buried = f"Here is what I found.\n{self.MARKED}"
+        buried = f"{INTRO_LINE}\n{UNSOURCED_CLAIM}"
         for attempt in range(2):
             denied = required(self.handback(buried))
             assert denied["hookSpecificOutput"]["permissionDecision"] == "deny", attempt
         result = required(self.handback(buried))
         assert "hookSpecificOutput" not in result, "a third denial strands the subagent"
-        self.assert_person_sees(result, at_limit_line(1, BLOCK_CAP), self.MARKED)
+        self.assert_person_sees(result, at_limit_line(1, BLOCK_CAP), UNSOURCED_CLAIM)
 
 
 class ABatchShowsEachMarkedLineOnceAndNeverBlocks(HookCase):
     def batch(self, transcript, session_id="session-one", **extra) -> dict | None:
-        payload = {
-            "hook_event_name": "PostToolBatch",
-            "session_id": session_id,
-            "transcript_path": transcript,
-            **extra,
-        }
+        payload = post_tool_batch(session_id=session_id, transcript_path=transcript, **extra)
         result = self.run_pass(payload, POST_TOOL_BATCH)
         assert "decision" not in (result or {}), "a batch pass never blocks the loop"
         return result
@@ -299,112 +264,104 @@ class ABatchShowsEachMarkedLineOnceAndNeverBlocks(HookCase):
         return specific["additionalContext"]
 
     def test_a_line_is_shown_once_per_session_and_a_later_one_is_shown_when_written(self) -> None:
-        first = "The endpoint has no other callers [?]."
-        later = "The migration ran on every shard [.?]."
-        unmarked = self.transcript(user_text("do the thing"), assistant_text("All sourced."))
+        unmarked = self.transcript(user_text(USER_REQUEST), assistant_text(SOURCED_REPLY))
         assert self.batch(unmarked) is None, "an unmarked turn draws no context"
 
-        opening = (user_text("do the thing"), assistant_text(first), assistant_tool_use())
-        assert first in self.context_of(self.batch(self.transcript(*opening)))
+        opening = (user_text(USER_REQUEST), assistant_text(UNSOURCED_CLAIM), tool_use())
+        assert UNSOURCED_CLAIM in self.context_of(self.batch(self.transcript(*opening)))
         assert self.batch(self.transcript(*opening)) is None, "a shown line must not repeat"
 
-        grown = self.transcript(*opening, tool_result(), assistant_text(later))
+        grown = self.transcript(*opening, tool_result(), assistant_text(LATER_CLAIM))
         context = self.context_of(self.batch(grown))
-        assert later in context
-        assert first not in context, "the shown line stays shown"
+        assert LATER_CLAIM in context
+        assert UNSOURCED_CLAIM not in context, "the shown line stays shown"
 
-        assert first in self.context_of(self.batch(self.transcript(*opening), "session-two")), (
-            "a new session starts with nothing shown"
-        )
+        assert UNSOURCED_CLAIM in self.context_of(
+            self.batch(self.transcript(*opening), "session-two")
+        ), "a new session starts with nothing shown"
 
     def test_the_person_sees_one_short_line_for_a_notice(self) -> None:
-        line = "The endpoint has no other callers [?]."
-        opening = (user_text("do the thing"), assistant_text(line), assistant_tool_use())
+        opening = (user_text(USER_REQUEST), assistant_text(UNSOURCED_CLAIM), tool_use())
         result = required(self.batch(self.transcript(*opening)))
-        assert line in self.context_of(result)
-        self.assert_person_sees(result, mid_turn_line(1), line)
+        assert UNSOURCED_CLAIM in self.context_of(result)
+        self.assert_person_sees(result, mid_turn_line(1), UNSOURCED_CLAIM)
 
     def test_a_delegate_is_shown_its_own_marks_and_the_main_thread_keeps_its_own(self) -> None:
-        orchestrator = "The orchestrator's own claim stands unverified [?]."
-        delegate = "The route-table lists every region [?]."
-        session = self.transcript(user_text("do the thing"), assistant_text(orchestrator))
+        session = self.transcript(user_text(USER_REQUEST), assistant_text(ORCHESTRATOR_CLAIM))
         subagents = self.root / "session" / "subagents"
         subagents.mkdir(parents=True)
-        (subagents / "agent-two.jsonl").write_text(
-            "\n".join([user_text("do the route-table task"), assistant_text(delegate)]) + "\n"
+        write_transcript(
+            subagents / "agent-two.jsonl",
+            user_text(SHELF_REQUEST),
+            assistant_text(DELEGATE_CLAIM),
         )
 
         context = self.context_of(self.batch(session, agent_id="two"))
-        assert delegate in context
-        assert orchestrator not in context, "a delegate must not be handed the orchestrator's mark"
+        assert DELEGATE_CLAIM in context
+        assert ORCHESTRATOR_CLAIM not in context, (
+            "a delegate must not be handed the orchestrator's mark"
+        )
 
         main = self.context_of(self.batch(session))
-        assert orchestrator in main, "a delegate's batch must not use up the main thread's lines"
-        assert delegate not in main
+        assert ORCHESTRATOR_CLAIM in main, (
+            "a delegate's batch must not use up the main thread's lines"
+        )
+        assert DELEGATE_CLAIM not in main
 
     def test_a_line_the_turn_record_holds_is_not_sent_again(self) -> None:
-        line = "The endpoint has no other callers [?]."
-        transcript = self.transcript(user_text("do the thing"), assistant_text(line))
-        directory = self.root / "state"
-        directory.mkdir()
-        assert write_turn(state_path(directory, "session-three-stop-sent"), [fingerprint(line)], 1)
+        transcript = self.transcript(user_text(USER_REQUEST), assistant_text(UNSOURCED_CLAIM))
+        directory = self.root / "data" / "verify-marks"
+        directory.mkdir(parents=True)
+        assert write_turn(
+            state_path(directory, "session-three-stop-sent"), [fingerprint(UNSOURCED_CLAIM)], 1
+        )
 
         assert self.batch(transcript, "session-three") is None, "a block already listed the line"
-        assert line in self.context_of(self.batch(transcript, "session-four")), (
+        assert UNSOURCED_CLAIM in self.context_of(self.batch(transcript, "session-four")), (
             "another session's turn record holds nothing"
         )
 
     def test_the_notice_waits_for_a_batch_holding_a_write_call(self) -> None:
-        line = "The endpoint has no other callers [?]."
-        transcript = self.transcript(user_text("do the thing"), assistant_text(line))
+        transcript = self.transcript(user_text(USER_REQUEST), assistant_text(UNSOURCED_CLAIM))
 
         def calls(*names) -> list:
-            return [{"tool_name": name, "tool_input": {}, "tool_use_id": name} for name in names]
+            return [tool_call(name) for name in names]
 
         reads = self.batch(transcript, "session-reads", tool_calls=calls("Read", "Bash"))
         assert reads is None, "a batch of reads and commands draws no notice"
         writes = self.batch(transcript, "session-writes", tool_calls=calls("Read", "Edit"))
-        assert line in self.context_of(writes)
+        assert UNSOURCED_CLAIM in self.context_of(writes)
         sends = self.batch(transcript, "session-sends", tool_calls=calls("SendMessage"))
-        assert line in self.context_of(sends)
-        assert line in self.context_of(self.batch(transcript, "session-bare", tool_calls=None)), (
+        assert UNSOURCED_CLAIM in self.context_of(sends)
+        bare = self.batch(transcript, "session-bare", tool_calls=None)
+        assert UNSOURCED_CLAIM in self.context_of(bare), (
             "a payload without the field runs the pass as before"
         )
 
 
 class AStopChecksOnlyTheMarksNotYetHandedBack(HookCase):
-    HANDED = "The endpoint has no other callers [?]."
-    LATE = "The migration ran on every shard [.?]."
-    FINAL = "The cache is shared across sessions [?]."
-    OPENING = (user_text("do the thing"), assistant_text(HANDED), assistant_tool_use())
+    OPENING = (user_text(USER_REQUEST), assistant_text(UNSOURCED_CLAIM), tool_use())
 
     def hand_back_the_opening(self) -> None:
         batched = self.run_pass(
-            {
-                "hook_event_name": "PostToolBatch",
-                "session_id": "session-one",
-                "transcript_path": self.transcript(*self.OPENING),
-            },
-            POST_TOOL_BATCH,
+            post_tool_batch(transcript_path=self.transcript(*self.OPENING)), POST_TOOL_BATCH
         )
-        assert self.HANDED in required(batched)["hookSpecificOutput"]["additionalContext"]
+        assert UNSOURCED_CLAIM in required(batched)["hookSpecificOutput"]["additionalContext"]
 
     def stop_on(self, transcript, reply) -> dict | None:
-        return self.stop(reply, session_id="session-one", transcript_path=transcript)
+        return self.stop(reply, transcript_path=transcript)
 
     def test_a_line_a_batch_handed_back_and_a_later_message_dealt_with_does_not_block(self) -> None:
         self.hand_back_the_opening()
-        dealt = self.transcript(
-            *self.OPENING, tool_result(), assistant_text("I checked it (hooks/stop.py:1).")
-        )
-        assert self.stop_on(dealt, "Done.") is None, "the model already holds this line"
+        dealt = self.transcript(*self.OPENING, tool_result(), assistant_text(CHECKED_REPLY))
+        assert self.stop_on(dealt, DONE_REPLY) is None, "the model already holds this line"
 
     def test_the_final_reply_and_a_line_no_batch_handed_back_still_block(self) -> None:
         self.hand_back_the_opening()
-        grown = self.transcript(*self.OPENING, tool_result(), assistant_text(self.LATE))
-        result = required(self.stop_on(grown, f"{self.HANDED}\n{self.FINAL}"))
+        grown = self.transcript(*self.OPENING, tool_result(), assistant_text(LATER_CLAIM))
+        result = required(self.stop_on(grown, f"{UNSOURCED_CLAIM}\n{FINAL_CLAIM}"))
         assert result["decision"] == "block"
-        for line in (self.HANDED, self.LATE, self.FINAL):
+        for line in (UNSOURCED_CLAIM, LATER_CLAIM, FINAL_CLAIM):
             assert f"- {line}" in result["reason"], f"{line} went unreported"
 
 

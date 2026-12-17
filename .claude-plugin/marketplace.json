@@ -8,9 +8,7 @@
 	"plugins": [
 		{
 			"name": "says-who",
-			"source": "./",
-			"version": "1.0.0",
-			"description": "Blocks a reply or a delegate report, and flags an open turn, that carries an unverified epistemic mark, and hands back the step that resolves each. Teaches the marks and enforces them as one unit: install it and it works, with nothing to configure and nothing to write."
+			"source": "./"
 		}
 	]
 }

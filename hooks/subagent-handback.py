@@ -40,7 +40,11 @@ def run_handback(payload) -> None:
 
     if found:
         send_back_or_report_limit(
-            found, blocking=not turn.capped and counted, delegate=True, refuse=deny
+            found,
+            blocking=not turn.capped and counted,
+            issued=turn.issued,
+            delegate=True,
+            refuse=deny,
         )
     sys.exit(0)
 

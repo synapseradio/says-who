@@ -28,12 +28,15 @@ BLOCKQUOTE = re.compile(r"^ {0,3}>")
 QUOTED = re.compile(
     r'"[^"]{0,600}"'
     r"|“[^”]{0,600}”"
-    r"|\u2018[^\u2019\n]*\u2019"
+    r"|\u2018[^\u2019\n]{0,600}\u2019"
     r"|(?<!\w)'[^'\n]*'(?!\w)"
 )
 NOT_A_LINE_END = re.compile(r"[^\n]")
 
 LEADING_MARKERS = re.compile(r"^(?:[-*+]\s+)+")
+
+# The origin kinds of a message that starts a turn, "peer" being another subagent.
+MESSAGE_SENDERS = ("human", "coordinator", "peer")
 
 
 def claim_text(line) -> str:
@@ -51,19 +54,29 @@ def text_blocks(message) -> list[str]:
         return [content]
     if isinstance(content, list):
         return [
-            block.get("text", "")
+            block["text"]
             for block in content
-            if isinstance(block, dict) and block.get("type") == "text"
+            if isinstance(block, dict)
+            and block.get("type") == "text"
+            and isinstance(block.get("text"), str)
         ]
     return []
+
+
+def _is_sent_message(entry) -> bool:
+    origin = entry.get("origin")
+    return isinstance(origin, dict) and origin.get("kind") in MESSAGE_SENDERS
 
 
 def is_real_user_entry(entry) -> bool:
     # Tool results reach the transcript as user entries too, carrying
     # tool_result blocks where a typed turn carries text. Stop hook feedback
     # and loaded skill text arrive as user text flagged isMeta, inside the
-    # turn they continue.
-    if entry.get("type") != "user" or entry.get("isMeta"):
+    # turn they continue. A message from a person or another agent can be
+    # flagged isMeta too, with an origin naming its sender.
+    if entry.get("type") != "user":
+        return False
+    if entry.get("isMeta") and not _is_sent_message(entry):
         return False
     content = entry.get("message", {}).get("content")
     if isinstance(content, str):
@@ -83,7 +96,7 @@ def _turn_state_path(directory, transcript_path) -> Path:
 def _load_turn_start(path) -> int:
     try:
         data = json.loads(path.read_text())
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return 0
     offset = data.get("turn_start_offset") if isinstance(data, dict) else None
     return offset if isinstance(offset, int) and offset >= 0 else 0
@@ -138,12 +151,14 @@ def last_turn_entries(transcript_path) -> list[dict]:
                     continue
                 try:
                     entry = json.loads(line)
-                except ValueError:
+                except (ValueError, RecursionError):
+                    continue
+                if not isinstance(entry, dict) or not isinstance(entry.get("message", {}), dict):
                     continue
                 if is_real_user_entry(entry):
                     turn = []
                     boundary = position
-                elif entry.get("type") in {"assistant", "user"}:
+                elif entry.get("type") in ("assistant", "user"):
                     turn.append(entry)
     except OSError:
         return []

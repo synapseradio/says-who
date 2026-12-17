@@ -1,207 +1,225 @@
 # How says-who is built
 
-This page records which file owns each part of the says-who plugin and what each hook pass decides. Read it before you change a mark, a hook message, or the rule text.
+This page lists which file holds each part of the plugin, what each hook does, and why. Read it before you change a mark, a hook message, or the rule text.
 
 ## Overview
 
-A mark is a short token written at the end of a clause to say the claim in that clause has no source beside it. `[?]`, the unsourced mark, is for a claim the writer reasoned its way to; `[.?]`, the secondhand mark, is for a claim that arrived without a source.
+A mark is a short token that Claude writes at the end of a clause when it has no source for the claim there. `[?]`, the unsourced mark, is for a claim Claude reasoned its way to. `[.?]`, the secondhand mark, is for a claim it was given without a source.
 
-The plugin pairs rule text, which teaches the model when to lay a mark, with hooks that check for marks. Each context, a session or a subagent, runs apart from the others: only the writer knows what it saw, and a subagent's turns go to a transcript of its own (`says_who/scan.py`, `batch_transcript`). The hooks, the person, and a calling agent each see only the text that leaves a context, so a mark is how the writer's evidence status travels with that text.
+Each context, a session or a subagent, has its own transcript, and only the Claude writing there has seen its evidence. A person or a calling agent reads just the text Claude hands over, and can tell from a mark that Claude had no source.
 
-Every context therefore gets the rule text at its start and a check where its text leaves: Stop toward the person, SubagentStop and the handback toward the caller, PostToolBatch after a write. With `enforce` off, the marks alone still show the person which statements are assumptions (README.md, "Two modes").
+So one set of hooks sends Claude the rule text, its instructions on marks, when a context starts, and another scans the text Claude hands out of it.
 
-| Element | Owner files | What it does | Why it exists | Section |
-| --- | --- | --- | --- | --- |
-| Mark vocabulary | `says_who/marks.py` | Holds each mark's token, label and name as one tuple of records | Every other module reads the marks from here and writes none as a literal | [Who owns what](#who-owns-what) |
-| Rule text | `rule-text/says-who.md` | Teaches when to lay a mark and which one, sorting a claim by where its support sits | Only the writer knows what it saw, so only the writer can mark a claim stated flat | [Who owns what](#who-owns-what) |
-| Delivery hooks | `hooks/session-start.py`, `hooks/subagent-start.py`, `says_who/delivery.py` | Hand the rule text into each session and subagent as it starts | An agent never taught the marks writes none, and every pass over its text comes back empty | [Where text leaves a context](#where-text-leaves-a-context) |
-| Scan | `says_who/scan.py` | Finds each marked line, and each line naming a mark in words, in the model's own text | Whether a claim rests on evidence never shows in its wording, so the scan reads tokens alone | [What the scan counts as a claim](#what-the-scan-counts-as-a-claim) |
-| Enforcement hooks | `hooks/stop.py`, `hooks/subagent-stop.py`, `hooks/subagent-handback.py`, `hooks/post-tool-batch.py` | Check text where it leaves a context, and block it, deny it, or send a notice | A reader outside the context sees only the text, and a mark is what the text shows of the writer's evidence | [What a pass decides](#what-a-pass-decides) |
-| `enforce` setting | `.claude-plugin/plugin.json`, `says_who/mode.py` | Switches the enforcement hooks on, the default, or off | With it off, the marks still show the person which statements are assumptions, and replies come back in one pass | [What a pass decides](#what-a-pass-decides) |
-| Turn and batch records | `says_who/passes.py`, `says_who/ledger.py` | Keep a fingerprint of each line sent to the model, and the blocks a turn has drawn | The count stops blocking short of the harness's limits, and the fingerprints keep a line from being sent twice | [The records the passes keep](#the-records-the-passes-keep) |
-| Messages | `says_who/templates.py`, `says_who/messages.py`, `says_who/output.py` | Tell the model what a pass found and what to do, and show the person one line | They own resolving, so the rule text stays the same whatever `enforce` holds | [The messages](#the-messages) |
-| Guard | `hooks/run-hook.sh` | Runs each hook, or answers for it when no usable `python3` is on `PATH` | A hook that fails shows the model nothing | [The guard](#the-guard) |
+| Part | Files | What it does | Section |
+| --- | --- | --- | --- |
+| Marks | `says_who/marks.py` | Holds each mark's token and name | [Which file holds what](#which-file-holds-what) |
+| Rule text | `rule-text/says-who.md` | Holds the instructions on when to write a mark and which one | [Which file holds what](#which-file-holds-what) |
+| Delivery hooks | `hooks/session-start.py`, `hooks/subagent-start.py`, `says_who/delivery.py` | Send the rule text to Claude in each session and subagent; the second also deletes the subagent's turn record | [Where the hooks run](#where-the-hooks-run) |
+| Scan | `says_who/scan.py` | Finds where the turn starts in a transcript, and the marked lines in Claude's text | [Which marks the scan counts](#which-marks-the-scan-counts) |
+| Enforcement hooks | `hooks/stop.py`, `hooks/subagent-stop.py`, `hooks/subagent-handback.py`, `hooks/post-tool-batch.py` | Scan the text Claude hands over, then block, deny, or send a notice | [What an enforcement hook does](#what-an-enforcement-hook-does) |
+| `enforce` setting | `.claude-plugin/plugin.json`, `says_who/mode.py` | Turns the enforcement hooks on, the default, or off | [The enforce setting, in CONFIGURATION.md](CONFIGURATION.md#the-enforce-setting) |
+| Records | `says_who/passes.py`, `says_who/ledger.py`, `says_who/scan.py` | Keep the turn's block count, the lines already sent, and the turn's position in the transcript | [What the hooks read from their records](#what-the-hooks-read-from-their-records) |
+| Messages | `says_who/templates.py`, `says_who/messages.py`, `says_who/output.py` | Build the text a hook sends Claude and the line it prints for the person | [The messages](#the-messages) |
+| Guard | `hooks/run-hook.sh`, `hooks/json-object.sh` | Runs each hook, or answers for it when it finds no usable `python3` on `PATH` | [The guard](#the-guard) |
 
-## Who owns what
-
-Two files state the marks. `says_who/marks.py` holds them for the hooks, and `rule-text/says-who.md` states the same two tokens in prose, because its reader is a model that receives words in its context window and has no file to open. A hook receives no rule text, so it cannot read the marks from there. The rule text owns laying a mark, and the hook messages own resolving one.
+## Which file holds what
 
 ```mermaid
 flowchart LR
-    RT["Rule text: rule-text/says-who.md states the same two tokens in prose"]
-    MK["Mark vocabulary: says_who/marks.py holds each mark's token, label and name"]
-    RT -. "kept in step by hand" .- MK
-    RT -- "handed over at each start by the delivery hooks" --> LAY["Laying, owned by the rule text: in each session and subagent, the writer decides whether a claim takes a mark, and which"]
-    MK -- "tokens to find" --> SC["Scan: says_who/scan.py finds the marked lines"]
-    subgraph RES["Resolving, owned by the hook messages"]
-        TP["says_who/templates.py: every string a hook sends"] --> MS["says_who/messages.py: assembles the parts and lists each marked line under its mark"]
-        MS --> OUT["says_who/output.py: puts the model's text and the person's line in their fields"]
+    RT["rule-text/says-who.md: the two tokens, and when to write each"]
+    MK["says_who/marks.py: each mark's token and name"]
+    RT -. "you keep these two in step by hand" .- MK
+    RT -- "the delivery hooks send it" --> LAY["Claude decides whether a claim takes a mark, and which"]
+    MK -- "tokens" --> SC["says_who/scan.py finds the marked lines"]
+    subgraph RES["What a hook sends when it finds a mark"]
+        TP["says_who/templates.py: every string the Python hooks send"] --> MS["says_who/messages.py joins the strings and lists the marked lines under each mark"]
+        MS --> OUT["says_who/output.py puts Claude's text and the person's line in their fields"]
     end
-    MK -- "token and name for each listing" --> MS
+    MK -- "token and name" --> MS
     SC -- "marked lines" --> MS
 ```
 
-The diagram shows the two files that state the marks, the hand-kept link between them, and which side owns laying and which owns resolving. In words:
+In words:
 
-- **Mark vocabulary.** `says_who/marks.py` holds the marks as a tuple of records, each with a token, a label, and a name. Every other module reads that tuple and writes no mark as a literal. The scan reads the tokens it looks for, and each message's listing heads a mark's lines with its token and its name.
-- **Kept in step by hand.** The rule text and `says_who/marks.py` both state the two tokens. That duplication is the cost of a reader with no file to open: whoever changes one changes the other in the same change, by reading both, so the rule text teaches exactly the tokens the hooks enforce.
-- **Laying.** The rule text owns deciding, while writing, whether a claim takes a mark and which one. It sorts a claim by where its support sits, says how to cite a source, and holds nothing about a mark once it is laid. The delivery hooks hand it into each context.
-- **Resolving.** The hook messages own everything the model does about a mark once it is laid: looking each claim up, putting its source where the mark stood, cutting a claim no source backs, and sending the reply again with the cuts unmentioned. No instruction sits in both the rule text and a message, which keeps the rule text the same whatever the `enforce` setting: with enforcement off the model still learns to lay marks, and no message asks it to resolve them.
-- **Names.** The rule text asks a writer who refers to a mark to name it in words rather than write the token, so each record's `name` serves two readers. `says_who/scan.py` exempts a line where it calls a mark by its name beside the glyph, and each message's listing heads a mark's lines with its name.
+- **The two tokens are in two files.** The hooks read them from `says_who/marks.py`. Claude reads them in the rule text, since it opens none of the plugin's files. When you change one file, change the other in the same commit.
+- **The rule text covers writing a mark:** whether a claim takes one, which one, and how to cite a source. It is the same with `enforce` on or off.
+- **The hook messages cover resolving a mark:** look the claim up, put the source where the mark was, or cut the claim. With `enforce` off, no hook sends them.
 
-A new mark touches three places. It takes a record in `says_who/marks.py` with a label and a name, and a line in the rule text's sort saying when to lay it. Anything about resolving it goes in `BLOCK_MESSAGE` and `MID_TURN_NOTICE` in `says_who/templates.py`, never in the rule text.
+To add a mark, change three places: a record in `says_who/marks.py` with a token and a name, the rule text's list of marks and its sort, and `says_who/templates.py` for anything about resolving it.
 
-The two files can still drift apart, and both failures are quiet. A mark the rule text teaches and the hooks do not check lets every claim under it leave the session unverified. A mark the hooks block and no rule text mentions corrects a model against something nothing taught it.
+Nothing reports a difference between the two files. If you add a mark to the rule text alone, the hooks miss it every time. If you add it to `says_who/marks.py` alone, the hooks block Claude over a mark it was never shown.
 
-## Where text leaves a context
-
-Each context opens with the rule text and is checked at each point where its text crosses to another reader.
+## Where the hooks run
 
 ```mermaid
 flowchart LR
     subgraph SESSION["Session"]
-        S1["SessionStart: a delivery hook hands over the rule text, on every source, compaction included"] --> S2["The model writes and calls tools"]
-        S2 --> S3["PostToolBatch after a write batch: a notice lists the marked lines; silent after reads"]
-        S3 --> S4["Stop: the pass checks the reply before it reaches the person"]
+        S1["The SessionStart hook sends Claude the rule text"] --> S2["Claude writes and calls tools"]
+        S2 --> S3["After a write call, the PostToolBatch hook lists the marked lines for Claude"]
+        S3 --> S4["Claude finishes the reply and the person sees it"]
+        S4 --> S5["The Stop hook scans the reply"]
     end
     subgraph SUBAGENT["Subagent"]
-        A1["SubagentStart: a delivery hook hands over the rule text"] --> A2["The subagent writes and calls tools"]
-        A2 --> A3["PostToolBatch after a write batch: a notice lists the marked lines"]
-        A3 --> A4["SubagentHandback or SubagentStop: the pass checks the report before it reaches the caller"]
+        A1["The SubagentStart hook sends the subagent the rule text"] --> A2["The subagent writes and calls tools"]
+        A2 --> A3["After a write call, the PostToolBatch hook lists the marked lines for the subagent"]
+        A3 --> A4["The handback or SubagentStop hook scans the report"]
     end
-    S2 -- "spawn: the prompt arrives unscanned, and the secondhand mark covers its claims" --> A1
-    A4 -- "report" --> S2
-    S4 --> P["The person"]
+    S2 -- "Claude starts a subagent; no hook scans the prompt" --> A1
+    A4 -- "the subagent reports" --> S2
+    S5 -- "the hook sends a marked reply back" --> S2
 ```
 
-The diagram shows one session and one subagent. In words:
+In words:
 
-1. **Start.** At SessionStart and at SubagentStart a delivery hook hands the rule text into the new context, whatever the `enforce` setting.
-2. **After a write batch.** The PostToolBatch pass lists each marked line written so far, with its acts. It runs only after a batch holding a write call: an edit, a file write, a spawn, or a message to another agent.
-3. **After a read batch.** A batch of reads, searches and commands stays silent, since its claims have not left the agent's hands.
-4. **A spawn.** No pass reads a delegate's prompt. The rule text reaches every delegate as it starts, and its secondhand arm covers a claim that arrived in the prompt that spawned it.
-5. **Toward the caller.** The SubagentStop pass blocks a report that carries a mark, and a PreToolUse pass on `SubagentHandback` denies a handed-back report that carries one.
-6. **Toward the person.** The Stop pass blocks a reply that carries a mark.
+1. **At the start.** A delivery hook sends the rule text, with `enforce` on or off.
+2. **After a write call.** PostToolBatch runs after each batch of tool calls. The hook scans only when the batch holds an `Edit`, `Write`, `NotebookEdit`, `Agent` or `SendMessage` call, since Claude hands text over with those. `Bash` and MCP tools are left out, because their names do not show whether they write.
+3. **When Claude starts a subagent.** No hook scans the prompt. The rule text instructs the subagent to put the secondhand mark on a claim it finds there without a source.
+4. **When a subagent reports.** The SubagentStop hook blocks a marked report. If the subagent reports through the `SubagentHandback` tool, a PreToolUse hook denies that call instead.
+5. **When Claude replies.** Claude Code runs the Stop hook once Claude has finished responding, so the person has already seen the reply when the hook blocks it. The rewrite is a second message.
 
-### Why delivery runs at both starts
+Claude Code runs the start and stop hooks of its built-in `web-fetch` subagent from managed settings only (<https://code.claude.com/docs/en/hooks#subagentstart>), so the plugin's hooks do not run there.
 
-A hook that blocked on marks nothing taught would correct a model against something it never learned, and with enforcement off the rule text is the whole plugin. The passes match literal tokens, so a spawned agent never taught the vocabulary writes no mark, the scan comes back empty, and the pass is inert.
+### Why a hook sends the rule text at both starts
 
-- **Both start events.** `test_the_wiring_delivers_on_session_start_and_subagent_start` in `tests/test_delivery.py` reads `hooks/hooks.json` and fails if delivery is wired to only one of the two starts.
-- **Every SessionStart source.** The delivery entry in `hooks/hooks.json` has no matcher, so it runs on every source of a session start, compaction included. Injected context does not outlive a compaction, and each firing restores it, per <https://code.claude.com/docs/en/hooks>.
-- **No `systemMessage`.** Delivery is the one output without one: the text is the same at every start, and the whole rule would print into the user's transcript each time. The user reads it in `rule-text/says-who.md`.
+A subagent that starts with a context of its own has not seen what a hook sent to the session. Without the rule text it would write no marks, and the hooks would find nothing.
 
-`tests/test_delivery.py` copies the plugin's code into a temporary folder beside a sample rule file, runs the real `hooks/session-start.py` and `hooks/subagent-start.py` there, and checks that the part of the file below the divider reaches the model's context, the part above it stays out, and no `systemMessage` is sent.
+- **Sessions.** The SessionStart entry in `hooks/hooks.json` has no matcher, so the hook runs for every kind of start. After a compaction drops the rule text, the hook sends it again.
+- **Subagents.** The SubagentStart hook runs when a subagent is started and again when it is resumed. Claude Code adds the text again only if the subagent's context has lost it (<https://code.claude.com/docs/en/hooks#subagentstart>).
+- **No line for the person.** The delivery hooks send no `systemMessage`, since the person would see the whole rule at every start.
 
 ### No hook calls a model
 
-A prompt-type hook on Stop would read every reply with a second model call, which doubles what a session spends. `test_every_hook_is_a_local_command_and_no_hook_calls_a_model` in `tests/test_delivery.py` pins it.
+Every hook is a local command. A prompt-type hook on Stop would add a second model call to every reply.
 
-## What the scan counts as a claim
+## Which marks the scan counts
 
-The rule text sorts a claim by evidence, never by wording: seen this session, arrived with a citation, stated by the user, arrived without a source, and otherwise the unsourced mark. The last arm is the default, so a claim takes the mark because the writer saw no evidence for it, whether or not a word of doubt is on it. Only the writer knows what they saw, so only the rule text can reach a claim stated flat.
+Claude sorts a claim by its evidence. The hooks have only the text, and its wording does not show whether Claude had evidence. A check on wording would block sound text and miss a flat claim with no source, so the scan looks for the mark tokens and nothing else.
 
-The hooks hold what a token makes visible. Whether a claim rests on evidence is a fact about the writer's session that the page does not show, so detecting a claim by its wording would deny sound text and pass a flat claim with no source. `says_who/scan.py` therefore reads only the model's own text, finds each mark token and each line that names a mark in words, and decides for each mark whether it stands on a claim:
-
-| Case | Counted as a claim? | Why |
+| Where the mark is | Counted? | Why |
 | --- | --- | --- |
-| A line that names a mark in words | No: a mention, which no hook reports | A notice continues the turn, and the reply that answers one tends to name the mark again. A glyph in quotes of its own, or straight after its own name, on a line that names the mark, reads as pointing at the mark |
-| A mark inside inline code | Never; a span holding a mark alone is a mention and draws no output | A writer puts a mark between backticks to talk about it (README.md, "Good to know"). Every inline code span is blanked from the prose a claim can sit in, whatever it holds |
-| A block-quoted line, or quoted text | No, unless the quotes hold a mark alone, which stays a claim | The rule text keeps both forms for words someone else wrote |
-| Any other mark in the model's own text | Yes | The hooks hold what a token makes visible |
+| In inline code | no | Claude uses backticks to write about a mark |
+| In a fenced code block that is closed | no | Fenced text is code |
+| In a block quote | no | The rule text keeps that form for someone else's words |
+| Inside quoted text | no | The same |
+| Alone between quotation marks | yes, unless the next row applies | A bare mark is nobody's words |
+| On a line that has the mark's full name, such as "the unsourced mark", with the token in quotes of its own or straight after the name | no | The line is about the mark. Any other mark on that line still counts |
+| Anywhere else | yes | |
 
-The scan finds a code span by the CommonMark rule: a run of backticks closes at the next run of the same length on the line (<https://spec.commonmark.org/0.31.2/#code-spans>), so a double-backtick span can hold a single-backtick mark. It follows a double-quoted run across the wrapped lines of one paragraph, up to 600 characters and never past a blank line. A single quote pairs within its line, because it also writes an apostrophe.
+Three details settle the edge cases:
 
-## What a pass decides
+- **Code spans.** The scan follows the CommonMark rule within one line: a run of backticks closes at the next run of the same length (<https://spec.commonmark.org/0.31.2/#code-spans>).
+- **Double quotes.** The scan pairs them, straight or curly, across the wrapped lines of one paragraph, with up to 600 characters between them. It counts a mark in a longer quotation.
+- **Single quotes.** The scan pairs them within one line, because Claude writes an apostrophe with the same character. It allows up to 600 characters between curly ones, and any number between straight ones.
 
-Four enforcement hooks run a pass: `hooks/stop.py`, `hooks/subagent-stop.py`, `hooks/subagent-handback.py`, and `hooks/post-tool-batch.py`. Whether they act depends on the `enforce` setting. The manifest `.claude-plugin/plugin.json` declares it as the one `userConfig` option, a boolean that defaults to on; Claude Code passes it to each hook as `CLAUDE_PLUGIN_OPTION_ENFORCE`, and `says_who/mode.py` reads it. [CONFIGURATION.md gives the `enforce` values and where the record lives](CONFIGURATION.md).
+## What an enforcement hook does
+
+Each enforcement hook scans what Claude wrote in one turn. A turn starts when a person, the main session or another subagent sends a message. Tool results, hook feedback and loaded skill text are part of the turn they arrive in.
 
 ```mermaid
 flowchart TD
-    START["A pass starts: Stop, SubagentStop, handback, or PostToolBatch after a write batch"] --> EN{"enforce on?"}
-    EN -- off --> SILENT["Exit before reading the input or the record, and print nothing"]
-    EN -- on --> FOUND{"Marked lines left after the record's skip?"}
-    FOUND -- none --> NOTHING["Print nothing; the text goes on"]
-    FOUND -- yes --> BATCH{"PostToolBatch pass?"}
-    BATCH -- yes --> NOTICE["MID_TURN_NOTICE to the model, one line to the person; the turn goes on"]
-    BATCH -- no --> DIR{"State directory writable?"}
-    DIR -- no --> ONCE["First pass blocks; a continued pass shows the person one line only; a handback never denies"]
-    DIR -- yes --> CAP{"Blocks this turn fewer than BLOCK_CAP (2)?"}
-    CAP -- yes --> BLOCK["Block or deny with BLOCK_MESSAGE, plus one line to the person"]
-    CAP -- no --> STAND["One line to the person, nothing to the model; the reply stands"]
+    START["Claude Code runs an enforcement hook"] --> EN{"Is enforce on?"}
+    EN -- no --> SILENT["The hook prints nothing"]
+    EN -- yes --> FOUND{"Does the hook find a marked line to report?"}
+    FOUND -- no --> SILENT
+    FOUND -- yes --> BATCH{"Is it the PostToolBatch hook?"}
+    BATCH -- yes --> STORED{"Can it store its record?"}
+    STORED -- no --> SILENT
+    STORED -- yes --> NOTICE["It sends Claude MID_TURN_NOTICE, prints one line for the person, and Claude carries on"]
+    BATCH -- no --> KEPT{"Can it store a record?"}
+    KEPT -- no --> ONCE["The Stop and SubagentStop hooks block once; the handback hook never denies"]
+    KEPT -- yes --> CAP{"Have the hooks blocked fewer than 2 times this turn?"}
+    CAP -- yes --> BLOCK["It blocks or denies with BLOCK_MESSAGE and prints one line for the person"]
+    CAP -- no --> STAND["It prints one line for the person and sends Claude nothing"]
 ```
 
-The diagram shows the decisions one enforcement pass makes, in the order it makes them. In words:
+In words:
 
-1. **`enforce` off.** Each enforcement hook exits before it reads its input or the record, and prints nothing.
-2. **No marked line.** The pass scans the text, leaving out each line the records say was already sent. With no marked line left, it prints nothing.
-3. **Mid-turn.** A PostToolBatch pass sends `MID_TURN_NOTICE` and the person's line, and the turn goes on.
-4. **No writable state directory.** No count survives a pass, so the cap is one block: the first pass blocks, and any pass the harness reports as continued shows the person one line and sends the model nothing.
-5. **A handback without a writable state directory.** The pass cannot count its denials, so it never denies. It allows the report and shows the person one line.
-6. **Under the cap.** While the turn holds fewer than `BLOCK_CAP = 2` blocks (`says_who/passes.py`), a Stop or SubagentStop pass blocks, and a handback pass denies, each with `BLOCK_MESSAGE` and one line for the person.
-7. **At the cap.** The reply stands, or a handback goes through, the person sees one line, and the model is sent nothing. The output holds `systemMessage` alone, built by `person_only` in `says_who/output.py`.
+1. **With `enforce` off,** the hook exits before it reads its input or a record.
+2. **If it finds no marked line to report,** it prints nothing.
+3. **While Claude is still working,** the PostToolBatch hook stores the lines it is about to list, then sends `MID_TURN_NOTICE`. If it cannot store them, it sends nothing, since it would otherwise list the same lines after every batch.
+4. **When Claude or a subagent finishes,** the Stop or SubagentStop hook blocks, and the handback hook denies, until they have done so `BLOCK_CAP` times in the turn, which is 2 in `says_who/passes.py`.
+5. **After that,** the hook prints one line for the person and sends Claude nothing.
 
-With no usable `python3`, the guard also prints nothing where `enforce` is off ([The guard](#the-guard)).
+### When a hook cannot store a record
 
-### Why the cap is two
+The hooks do the same when Claude Code gives them no data folder and when a write fails:
 
-A mark blocks until the reply holds none: a line still marked in a redone reply goes back with `BLOCK_MESSAGE` again. Two limits in the harness bound that loop, and the cap keeps the plugin inside both.
+- **The Stop and SubagentStop hooks** block the first time they run in a turn. When Claude Code runs them again with `stop_hook_active` set, they print one line for the person instead.
+- **The handback hook** never denies, because it cannot tell a second call from a first. It prints one line for the person.
+- **The PostToolBatch hook** prints nothing.
 
-| Limit | Source | How the cap of two stays inside it |
+### Why the hooks block at most twice
+
+Claude can leave a mark in each rewrite, so the hooks need a limit. Claude Code has two of its own, and the hooks stop before either:
+
+| Claude Code's limit | Why the hooks stop first |
+| --- | --- |
+| After stop hooks have continued a turn eight times in a row, Claude Code overrides the next block and ends the turn. That count starts again from zero each time Claude calls a tool (<https://code.claude.com/docs/en/hooks#stop-input>). | A tool call does not reset the hooks' count, so they stop at two even if Claude looks something up for each rewrite. |
+| When a hook denies a handback, Claude Code tells the subagent up to three times to call the tool again. If the hook keeps denying, the subagent ends without delivering its report through that tool (<https://code.claude.com/docs/en/hooks#pretooluse-decision-control>). | The hook denies at most twice, so the subagent delivers its report on the third call at the latest. |
+
+For a subagent, denied handbacks and SubagentStop blocks count together. The hooks start again from zero at these points:
+
+- **In the main session,** when the Stop hook first runs in a turn.
+- **In a subagent,** each time it is started, or resumed by a message. `hooks/subagent-start.py` deletes its turn record then.
+
+### The handback hook
+
+In auto mode, a subagent delivers its report by calling the `SubagentHandback` tool, with the report in `tool_input.message`. The SubagentStop hook then gets only the subagent's closing text (<https://code.claude.com/docs/en/hooks#subagentstop>). That tool arrived in Claude Code 2.1.271, which is why the plugin needs that version.
+
+`hooks/subagent-handback.py` is a PreToolUse hook on that tool. It scans the report alone.
+
+### What the hooks read from their records
+
+Each hook run is a separate process, so a hook finds out what earlier ones did by reading their records. [CONFIGURATION.md describes each file](CONFIGURATION.md#the-files-the-hooks-keep). Each hook uses the records to choose which marked lines to leave out:
+
+| Hook | What it reads | What it leaves out |
 | --- | --- | --- |
-| The harness ends the loop after eight consecutive continuations, overriding the next block and ending the turn; `stop_hook_active` marks a continued pass | <https://code.claude.com/docs/en/hooks> | Two blocks a turn stops well short of eight |
-| A subagent whose report is denied is told to call the tool again, up to three times, after which it ends with no report | <https://code.claude.com/docs/en/hooks> | A deny counts as a block in the turn's record, keyed by the subagent's `agent_id`, so a report is delivered on the third call at the latest |
-
-### The handback pass
-
-From Claude Code v2.1.271, a subagent in auto mode delivers its report through a `SubagentHandback` tool call, and the report is the call's `tool_input.message`. `last_assistant_message` at SubagentStop then holds only the subagent's closing text (<https://code.claude.com/docs/en/hooks>).
-
-`hooks/hooks.json` matches `hooks/subagent-handback.py` as a PreToolUse hook on `SubagentHandback`. The pass runs the check of the SubagentStop pass on that message alone, with the same record and the same cap. A finding that blocks at SubagentStop is a `permissionDecision: "deny"` here, with `BLOCK_MESSAGE` as `permissionDecisionReason`.
-
-### The records the passes keep
-
-Each pass runs as a hook command of its own, and a block sends the turn on to another pass, so a pass learns what earlier passes did only from the records they leave. `says_who/ledger.py` stores two records, each in a file of its own: the batch record of the lines the PostToolBatch pass has sent, and the turn record of every line sent to the model since the turn's first pass, as fingerprints, with the blocks drawn. `says_who/passes.py` reads the turn record's count to decide whether a pass blocks or lets the reply stand.
-
-| Pass | Reads | Leaves out |
-| --- | --- | --- |
-| The first pass of a turn | every message of the turn | each line of an earlier message that the PostToolBatch record holds, since that pass already sent it; every line of the final reply counts, including one an earlier message also carried, so a mark the reply holds still blocks |
-| A later pass | only the reply rewritten after the block, since the rest of the turn holds the draft the block asked to rewrite, and a line only that draft carries is one the rewrite already answered | nothing in the rewrite: it sends every line still marked, the lines it sent before included |
-| The PostToolBatch pass | the open turn | each line a Stop, SubagentStop or handback pass already sent, so a block's listing is not repeated while the model runs the checks that resolve it; it records each line it sends in the batch record |
+| Stop or SubagentStop, first run in a turn | every message Claude wrote in the turn | a line of an earlier message that the PostToolBatch hook already listed, unless Claude repeats it in the final message |
+| Stop or SubagentStop, later runs | the rewritten message alone, since the earlier ones hold the draft it replaces | nothing |
+| Handback | the report in the call | nothing |
+| PostToolBatch | every message Claude wrote in the turn so far | a line it listed earlier in the session, or that another hook stored in the turn record |
 
 ## The messages
 
-`says_who/templates.py` holds every string a hook sends to a model, as named parts composed into two messages:
+`says_who/templates.py` holds every string the Python hooks send. From them the hooks build two messages for Claude:
 
-| Message | Sent when |
-| --- | --- |
-| `BLOCK_MESSAGE` | a Stop, SubagentStop or handback pass blocks on marked lines, on the first pass of a turn and on every later one |
-| `MID_TURN_NOTICE` | the PostToolBatch pass finds marked lines in the open turn |
+| Message | When a hook sends it | What Claude is to do |
+| --- | --- | --- |
+| `BLOCK_MESSAGE` | when the Stop, SubagentStop or handback hook blocks | look each claim up, put its source where the mark was, cut a claim it finds no source for, and send the reply or report again without mentioning the changes |
+| `MID_TURN_NOTICE` | when the PostToolBatch hook finds marked lines | state each listed claim with its source in the response that ends the turn, or leave it out |
 
-Each message states what the check found, lists each marked line under its mark's token and name, then gives the act, since the harness warns that `additionalContext` framed as an out-of-band command can read as an injection. `says_who/messages.py` assembles the parts and fills `{response}` with "reply" for a top-level session and "report" for a subagent.
+Each message says what the hook found, lists the marked lines under their mark's token and name, then says what to do. The finding comes first because Claude can take text framed as an out-of-band command for a prompt injection (<https://code.claude.com/docs/en/hooks#add-context-for-claude>).
 
-- `BLOCK_MESSAGE` tells the model to look each claim up, put its source where the mark stood, cut a claim no source backs, and send the reply or report again with every cut and change unmentioned. No check looks at where a marked line sits in the reply.
-- `MID_TURN_NOTICE` says the response that ends the turn states each listed claim with its source beside it, or leaves it out.
+Follow two rules when you write a string:
 
-One constraint governs every generated string. The output is read by an agent on a machine whose toolset this plugin cannot know, so no generated line names a tool, and every line phrases the act to perform rather than the call to make.
-
-`systemMessage` reaches the user alone, so it holds a separate short line, never the model's text. The model's text goes in `reason`, `permissionDecisionReason` or `additionalContext`. Every block, deny and notice carries one line for the user, so the user gets a line whenever the model gets a finding: `PERSON_SENT_BACK`, `PERSON_AT_LIMIT` or `PERSON_MID_TURN` in `says_who/templates.py`, built by `sent_back_line`, `at_limit_line` and `mid_turn_line` in `says_who/messages.py`.
+- **Name no tool.** Claude's tools differ between machines, so name the act.
+- **Give the person a line whenever a hook sends Claude a finding.** Put that line in `systemMessage`, and Claude's text in `reason`, `permissionDecisionReason` or `additionalContext`.
 
 ## The guard
 
-The hooks need a usable `python3` on `PATH`, and the plugin installs none. A `python3` is usable when it reports 3.9 or later and, on macOS, is not the placeholder `/usr/bin/python3` that stands in until Apple's Command Line Tools are installed. Every command in `hooks/hooks.json` runs the event's hook file through `hooks/run-hook.sh`:
+Claude Code runs every hook through `hooks/run-hook.sh`, as `hooks/hooks.json` sets out:
 
 ```sh
-bash "${CLAUDE_PLUGIN_ROOT}/hooks/run-hook.sh" "${CLAUDE_PLUGIN_ROOT}/hooks/<event-file>.py"
+/bin/bash -p "${CLAUDE_PLUGIN_ROOT}/hooks/run-hook.sh" "${CLAUDE_PLUGIN_ROOT}/hooks/<event-file>.py"
 ```
 
-With no usable `python3`, the guard still exits 0, because a non-zero exit shows the user a hook error and the model nothing (<https://code.claude.com/docs/en/hooks>). It prints the JSON the event expects, saying the checks are off and why, and prints nothing where `enforce` is off. `tests/test_run_hook.py` holds the output for each event.
+A session's folder can hold files someone else wrote, so the guard keeps code in that folder from running as part of a hook:
 
-## Independence from every other plugin
+- **`/bin/bash -p`.** The shell is named by its full path, and ignores `BASH_ENV` and shell functions in the environment.
+- **`PATH`.** The guard drops every entry that is not an absolute path.
+- **`python3 -I -S -B`.** Python ignores its environment variables, leaves the script's folder and site packages off the import path, and writes no bytecode (<https://docs.python.org/3/using/cmdline.html>).
 
-`says-who` installs and works alone, which is why it ships its own rule text. It assumes no sibling plugin is installed, imports nothing from one, constructs no path into a home directory, a marketplace cache, or another plugin root, and changes no behavior depending on whether one is present.
+The guard uses a `python3` that reports 3.9 or later. On macOS it runs `/usr/bin/python3` only after it checks for Apple's Command Line Tools, because without them that file opens an install dialog.
 
-Two plugins registering the same start event is no collision: the harness merges hook arrays across plugins, each injects its own context, and neither orders the other.
+When the guard finds no usable `python3`, it answers the event itself and exits 0, so that Claude Code reads its JSON:
 
-## Testing
+| Event | `enforce` on | `enforce` off |
+| --- | --- | --- |
+| SessionStart, SubagentStart | prints a notice that the checks are off, and why | prints the same notice |
+| PostToolBatch | prints the notice | prints nothing |
+| PreToolUse on `SubagentHandback` | prints the notice and lets the call through | prints nothing |
+| Stop, SubagentStop | blocks once with the notice, then prints nothing while `stop_hook_active` is set | prints nothing |
 
-The suites pin delivery and hook wiring (`tests/test_delivery.py`), the guard (`tests/test_run_hook.py`), the 3.9 floor by parsing every shipped module at Python 3.9 (`tests/test_python_floor.py`), the `enforce` setting (`tests/test_mode.py`), the passes (`tests/test_verify_marks.py`, `tests/test_later_passes.py`, `tests/test_turn_boundary.py`, `tests/test_scan_resume.py`), and the record (`tests/test_ledger_content.py`, `tests/test_ledger_location.py`). [CONTRIBUTING.md gives every command](CONTRIBUTING.md), for the suites and for checking an installed copy by hand.
+With `enforce` off, the guard stays silent only when it reads one valid JSON object. For any other input, it answers as it does with `enforce` on. It loads `hooks/json-object.sh` for that check alone. Above 250,000 bytes it checks only that the input opens with `{` and closes with `}`, because a full check would take too long.
+
+[CONTRIBUTING.md](CONTRIBUTING.md) gives the commands that test all of this.

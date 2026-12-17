@@ -68,7 +68,8 @@ def run_batch(payload) -> None:
         if fp not in seen:
             seen.add(fp)
             reported.append(fp)
-    write_reported(path, reported)
+    if not write_reported(path, reported):
+        sys.exit(0)
     emit(
         context(
             "PostToolBatch",

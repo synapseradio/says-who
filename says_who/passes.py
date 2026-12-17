@@ -3,13 +3,16 @@
 Every pass reads the model's own text for marks alone.
 
 A Stop, SubagentStop or handback pass that finds a marked line blocks while
-the turn holds fewer than BLOCK_CAP blocks. Past that it shows the user one
+the turn holds fewer than BLOCK_CAP blocks, a subagent's handback denials and
+SubagentStop blocks counted together. Past that it shows the user one
 line and sends the model nothing, which keeps the hook under the harness's
 override after eight consecutive continuations. Without a writable state
 directory the cap is one block: the first pass blocks, and any pass the
 harness reports as continued does not. A handback pass cannot tell a retry
 from a first call without that record, so it never denies there.
 """
+
+from __future__ import annotations
 
 import sys
 from dataclasses import dataclass
@@ -27,7 +30,7 @@ from says_who.ledger import (
     state_path,
     write_turn,
 )
-from says_who.messages import at_limit_line, build_block, sent_back_line
+from says_who.messages import at_limit_line, build_block, sent_back_line, unsourced_line
 from says_who.output import block, person_only
 from says_who.scan import (
     last_turn_entries,
@@ -58,8 +61,8 @@ def flat(group) -> list[str]:
 class Turn:
     """What a turn's record holds when a pass opens it."""
 
-    directory: Path
-    path: Path
+    directory: Path | None
+    path: Path | None
     recordable: bool
     again: bool
     sent: frozenset[str]
@@ -74,13 +77,14 @@ class Turn:
 def open_turn(payload, again) -> Turn:
     """Read the turn's record, which holds every line a pass sent the model and the blocks drawn.
 
-    The record starts a turn over at its first pass, which the harness
-    marks by leaving stop_hook_active unset: that field is set only while
-    it is "already continuing as a result of a stop hook", per
-    https://code.claude.com/docs/en/hooks. Where no record can be kept,
-    UNRECORDED_CAP sets the block count. A first pass has no record to read
-    and draws no block yet, so only a later pass asks whether the directory
-    can be written.
+    A main session's record starts a turn over at its first pass, which the
+    harness marks by leaving stop_hook_active unset: that field is set only
+    while it is "already continuing as a result of a stop hook", per
+    https://code.claude.com/docs/en/hooks. A subagent's passes, whose
+    payload holds an agent_id, read the record on the first pass too, since
+    a handback denial can come before it and hooks/subagent-start.py removes
+    the record at each start. Where no record can be kept, UNRECORDED_CAP
+    sets the block count of a later pass.
 
     `again` is None for a pass the harness gives no such field, a handback:
     the pass is a later one where a record of the turn exists, and where
@@ -90,11 +94,11 @@ def open_turn(payload, again) -> Turn:
     path = state_path(directory, f"{state_key(payload)}-stop-sent")
     recordable = False
     recorded, issued, cap = [], 0, BLOCK_CAP
-    if again is not False:
+    if again is not False or payload.get("agent_id"):
         recordable = prepare(directory)
         if recordable:
             recorded, issued = read_turn(path)
-        else:
+        elif again is not False:
             issued, cap = 1, UNRECORDED_CAP
     if again is None:
         again = bool(recorded or issued) or not recordable
@@ -111,7 +115,7 @@ def record(turn, lines_by_mark) -> bool:
                 turn.issued + int(not turn.capped),
             )
         return False
-    if not turn.again:
+    if not turn.again and not turn.issued:
         forget_turn(turn.path)
     return True
 
@@ -140,17 +144,20 @@ def findings_for(reply, texts, handed_back) -> dict[str, list[str]]:
     return lines_by_mark
 
 
-def send_back_or_report_limit(found, *, blocking, delegate, refuse) -> None:
+def send_back_or_report_limit(found, *, blocking, issued, delegate, refuse) -> None:
     """Print the output for the marked lines `found`, then exit.
 
     Where `blocking` holds, `refuse` (`block` or `deny`) builds the output that
-    sends the text back with the block message. Otherwise the user is shown
-    the at-limit line and the model is sent nothing.
+    sends the text back with the block message. Otherwise the model is sent
+    nothing, and the user is shown a line that gives the number of redos only
+    where `issued`, the blocks on record, has reached BLOCK_CAP.
     """
     count = len(flat(found))
     if blocking:
         emit(refuse(build_block(found, delegate), sent_back_line(count)))
-    emit(person_only(at_limit_line(count, BLOCK_CAP)))
+    if issued >= BLOCK_CAP:
+        emit(person_only(at_limit_line(count, BLOCK_CAP)))
+    emit(person_only(unsourced_line(count)))
 
 
 def stop_pass(payload, *, delegate: bool) -> None:
@@ -181,8 +188,14 @@ def stop_pass(payload, *, delegate: bool) -> None:
         handed_back = frozenset(read_reported(state_path(state_dir(), state_key(payload))))
     turn = open_turn(payload, again)
     found = findings_for(reply, texts, handed_back)
-    record(turn, found)
+    counted = record(turn, found)
 
     if found:
-        send_back_or_report_limit(found, blocking=not turn.capped, delegate=delegate, refuse=block)
+        send_back_or_report_limit(
+            found,
+            blocking=not turn.capped and (counted or not again),
+            issued=turn.issued,
+            delegate=delegate,
+            refuse=block,
+        )
     sys.exit(0)

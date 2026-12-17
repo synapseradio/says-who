@@ -6,11 +6,14 @@ from typing import Any, NoReturn
 
 
 def read_payload() -> Any:
-    """The JSON value on stdin. On invalid JSON, exit 0 with nothing printed."""
+    """The JSON object on stdin. On any other input, exit 0 with nothing printed."""
     try:
-        return json.load(sys.stdin)
-    except ValueError:
+        payload = json.load(sys.stdin)
+    except (ValueError, RecursionError):
         sys.exit(0)
+    if not isinstance(payload, dict):
+        sys.exit(0)
+    return payload
 
 
 def emit(output: dict) -> NoReturn:

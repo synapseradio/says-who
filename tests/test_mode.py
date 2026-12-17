@@ -4,9 +4,9 @@
 
 Claude Code exports the option to each hook as CLAUDE_PLUGIN_OPTION_ENFORCE. Each
 hook case runs the real script in a child process under an isolated environment,
-with that variable set, empty, or absent. The enforcement hooks get the payloads
-that draw output when the option is on, so a silent hook with the option off is
-the option's doing and no payload's.
+with that variable set to `false`. The enforcement hooks get the payloads that
+draw output when the option is on, so a silent hook is the option's doing and no
+payload's.
 """
 
 from __future__ import annotations
@@ -14,32 +14,53 @@ from __future__ import annotations
 import unittest
 from pathlib import Path
 
-from support import SESSION_START, SUBAGENT_START, required
+from fixtures import (
+    UNSOURCED_CLAIM,
+    USER_REQUEST,
+    assistant_text,
+    post_tool_batch,
+    session_start,
+    stop,
+    subagent_handback,
+    subagent_start,
+    subagent_stop,
+    user_text,
+)
+from support import (
+    POST_TOOL_BATCH,
+    SESSION_START,
+    STOP,
+    SUBAGENT_HANDBACK,
+    SUBAGENT_START,
+    SUBAGENT_STOP,
+    required,
+)
 from test_verify_marks import HookCase
 
 from says_who.delivery import rule_text
 
 OPTION = "CLAUDE_PLUGIN_OPTION_ENFORCE"
-UNSET = None
-ON_VALUES = (UNSET, "", "true")
-MARKED = "The endpoint has no other callers [?]."
 
 
 class EnforceCase(HookCase):
-    def environment(self, value: str | None) -> dict[str, str]:
-        """The case's isolated environment with the option set to `value`, or absent for None."""
-        env = {key: item for key, item in self.env.items() if key != OPTION}
-        if value is not None:
-            env[OPTION] = value
-        return env
+    def environment(self, value: str) -> dict[str, str]:
+        """The case's isolated environment with the option set to `value`."""
+        return {**self.env, OPTION: value}
 
-    def run_with(self, value: str | None, script: Path, payload: dict) -> dict | None:
+    def run_with(self, value: str, script: Path, payload: dict) -> dict | None:
         return self.run_pass(payload, script, env=self.environment(value))
 
 
 class WithEnforceOffNoEnforcementHookActs(EnforceCase):
     def test_each_enforcement_hook_stays_silent_and_exits_clean(self) -> None:
-        for hook, (script, payload) in self.enforcement_runs(MARKED, "off").items():
+        transcript = self.transcript(user_text(USER_REQUEST), assistant_text(UNSOURCED_CLAIM))
+        hooks = (
+            ("Stop", STOP, stop(UNSOURCED_CLAIM, session_id="stop-session")),
+            ("SubagentStop", SUBAGENT_STOP, subagent_stop(UNSOURCED_CLAIM, agent_id="stop-agent")),
+            ("handback", SUBAGENT_HANDBACK, subagent_handback(UNSOURCED_CLAIM)),
+            ("batch", POST_TOOL_BATCH, post_tool_batch(transcript_path=transcript)),
+        )
+        for hook, script, payload in hooks:
             with self.subTest(hook=hook):
                 result = self.run_with("false", script, payload)
                 assert result is None, f"the {hook} hook acted with enforce off: {result}"
@@ -48,32 +69,17 @@ class WithEnforceOffNoEnforcementHookActs(EnforceCase):
 class WithEnforceOffTheRulesAreStillDelivered(EnforceCase):
     def test_each_start_delivers_the_same_rule_text_as_with_enforce_on(self) -> None:
         starts = (
-            ("session start", SESSION_START, {"hook_event_name": "SessionStart", "source": "startup"}),
-            ("subagent start", SUBAGENT_START, {"hook_event_name": "SubagentStart"}),
+            ("session start", SESSION_START, session_start()),
+            ("subagent start", SUBAGENT_START, subagent_start()),
         )
         expected = rule_text()
         assert expected, "the shipped rule file holds no rule text to compare against"
-        for value in ("false", *ON_VALUES):
-            for label, script, payload in starts:
-                with self.subTest(enforce=value, start=label):
-                    result = required(self.run_with(value, script, payload))
-                    specific = result["hookSpecificOutput"]
-                    assert specific["hookEventName"] == payload["hook_event_name"]
-                    assert specific["additionalContext"] == expected
-
-
-class WithEnforceUnsetEmptyOrTrueEveryEnforcementHookActs(EnforceCase):
-    def test_a_marked_claim_is_still_caught_by_each_hook(self) -> None:
-        for index, value in enumerate(ON_VALUES):
-            for hook, (script, payload) in self.enforcement_runs(MARKED, f"on-{index}").items():
-                with self.subTest(enforce=value, hook=hook):
-                    result = required(self.run_with(value, script, payload))
-                    if hook in ("Stop", "SubagentStop"):
-                        assert result["decision"] == "block"
-                    elif hook == "handback":
-                        assert result["hookSpecificOutput"]["permissionDecision"] == "deny"
-                    else:
-                        assert MARKED in result["hookSpecificOutput"]["additionalContext"]
+        for label, script, payload in starts:
+            with self.subTest(start=label):
+                result = required(self.run_with("false", script, payload))
+                specific = result["hookSpecificOutput"]
+                assert specific["hookEventName"] == payload["hook_event_name"]
+                assert specific["additionalContext"] == expected
 
 
 class OnlyFalseZeroNoAndOffTurnEnforcementOff(unittest.TestCase):

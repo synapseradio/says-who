@@ -1,24 +1,14 @@
-"""What the says-who tests share: an isolated environment, a hook runner, and transcript lines.
-
-conftest.py puts the plugin root on the import path, and pytest puts this
-directory there, so a test module imports this one as `support`.
-"""
+"""What the says-who tests share: an isolated environment and the ways to run a hook."""
 
 from __future__ import annotations
 
-import contextlib
-import functools
-import importlib.machinery
-import importlib.util
-import io
 import json
 import os
+import resource
 import subprocess
 import sys
 from collections.abc import Sequence
 from pathlib import Path
-from types import ModuleType
-from unittest import mock
 
 PLUGIN_ROOT = Path(__file__).resolve().parent.parent
 HOOKS = PLUGIN_ROOT / "hooks"
@@ -35,7 +25,7 @@ HOOK_TIMEOUT = 8
 
 # What a test never inherits: the variables that could point a hook at a real
 # session's state or at the developer's own git and XDG configuration.
-_SCRUBBED = ("SAYS_WHO_STATE_DIR", "CLAUDE_PLUGIN_DATA")
+_SCRUBBED = ("CLAUDE_PLUGIN_DATA", "CLAUDE_PLUGIN_OPTION_ENFORCE")
 _SCRUBBED_PREFIXES = ("XDG_", "GIT_")
 
 
@@ -44,7 +34,6 @@ def isolated_environment(
     *,
     path_dirs: Sequence[str] | None = None,
     plugin_data: Path | None = None,
-    state_dir: Path | None = None,
 ) -> dict[str, str]:
     """A child process's environment: a throwaway HOME, XDG directories and git config.
 
@@ -52,8 +41,7 @@ def isolated_environment(
     minus the variables a hook could be pointed at real state through. With
     `path_dirs` the environment is only what this function sets, PATH being
     those directories. CLAUDE_PLUGIN_DATA is set where `plugin_data` is given,
-    as the harness sets it for a hook and as it is absent outside the harness;
-    SAYS_WHO_STATE_DIR likewise follows `state_dir`.
+    as the harness sets it for a hook and as it is absent outside the harness.
     """
     inherited = (
         {}
@@ -78,30 +66,11 @@ def isolated_environment(
         environment["PATH"] = os.pathsep.join(path_dirs)
     if plugin_data is not None:
         environment["CLAUDE_PLUGIN_DATA"] = str(plugin_data)
-    if state_dir is not None:
-        environment["SAYS_WHO_STATE_DIR"] = str(state_dir)
     return environment
 
 
-def exit_status(code: str | int | None) -> int:
-    """The process status `sys.exit(code)` produces: None is 0, a message is 1."""
-    if code is None:
-        return 0
-    if isinstance(code, int):
-        return code
-    return 1
-
-
-@functools.cache
-def load_entrypoint(script: Path) -> ModuleType:
-    """A hook script's module, loaded once so a pass can run without a launch."""
-    spec = importlib.util.spec_from_file_location(f"{script.stem}_entrypoint", script)
-    if spec is None or not isinstance(spec.loader, importlib.machinery.SourceFileLoader):
-        message = f"no loader for {script}"
-        raise ImportError(message)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+def _limit_file_size() -> None:
+    resource.setrlimit(resource.RLIMIT_FSIZE, (0, 0))
 
 
 def run_hook(
@@ -109,41 +78,65 @@ def run_hook(
     *,
     env: dict[str, str],
     script: Path,
-    in_process: bool = False,
     timeout: float = HOOK_TIMEOUT,
+    cannot_write_files: bool = False,
 ) -> tuple[int, str, str]:
     """Drive a hook script's entry the way the harness does, as (exit code, stdout, stderr).
 
     The script runs in a child process under `env` and `timeout`. With
-    `in_process` its `main` runs in this one instead, under the same `env`,
-    for a case that drives many passes and cannot afford a launch each.
+    `cannot_write_files` the child's file-size limit is 0, so every write to a
+    file fails the way a full disk fails it, which `chmod` cannot imitate for
+    a process running as root.
     """
-    if not in_process:
-        completed = subprocess.run(
-            [sys.executable, str(script)],
-            input=json.dumps(payload),
-            capture_output=True,
-            text=True,
-            check=False,
-            env=env,
-            timeout=timeout,
-        )
-        return completed.returncode, completed.stdout, completed.stderr
-    entrypoint = load_entrypoint(script)
-    stdout = io.StringIO()
-    stderr = io.StringIO()
-    code = 0
-    with contextlib.ExitStack() as patches:
-        patches.enter_context(mock.patch.dict(os.environ, env, clear=True))
-        patches.enter_context(mock.patch.object(sys, "argv", [str(script)]))
-        patches.enter_context(mock.patch.object(sys, "stdin", io.StringIO(json.dumps(payload))))
-        patches.enter_context(contextlib.redirect_stdout(stdout))
-        patches.enter_context(contextlib.redirect_stderr(stderr))
-        try:
-            entrypoint.main()
-        except SystemExit as ended:
-            code = exit_status(ended.code)
-    return code, stdout.getvalue(), stderr.getvalue()
+    completed = subprocess.run(
+        [sys.executable, str(script)],
+        input=json.dumps(payload),
+        capture_output=True,
+        text=True,
+        check=False,
+        env=env,
+        timeout=timeout,
+        preexec_fn=_limit_file_size if cannot_write_files else None,
+    )
+    return completed.returncode, completed.stdout, completed.stderr
+
+
+def hook_command(script: Path) -> tuple[str, int]:
+    """The command string and the time limit in seconds hooks.json gives the hook running `script`."""
+    for matchers in json.loads((HOOKS / "hooks.json").read_text())["hooks"].values():
+        for matcher in matchers:
+            for hook in matcher["hooks"]:
+                if hook["command"].endswith(f'/hooks/{script.name}"'):
+                    return hook["command"], hook["timeout"]
+    message = f"hooks.json wires no hook to {script.name}"
+    raise LookupError(message)
+
+
+def run_hook_command(
+    script: Path,
+    stdin: str,
+    *,
+    env: dict[str, str],
+    cwd: Path,
+    timeout: float | None = None,
+) -> subprocess.CompletedProcess[str]:
+    """Run the command hooks.json gives the hook running `script`, as Claude Code does.
+
+    The command goes through `/bin/sh -c` in `cwd`, with CLAUDE_PLUGIN_ROOT
+    exported to the plugin's folder and `stdin` as the payload. Without
+    `timeout`, the hook's own time limit from hooks.json applies.
+    """
+    command, hook_limit = hook_command(script)
+    return subprocess.run(
+        ["/bin/sh", "-c", command],
+        input=stdin,
+        capture_output=True,
+        text=True,
+        check=False,
+        env={**env, "CLAUDE_PLUGIN_ROOT": str(PLUGIN_ROOT)},
+        cwd=cwd,
+        timeout=hook_limit if timeout is None else timeout,
+    )
 
 
 def hook_output(stdout: str) -> dict | None:
@@ -157,16 +150,3 @@ def required(output: dict | None) -> dict:
         message = "the hook printed no output, and this test needs it"
         raise AssertionError(message)
     return output
-
-
-def entry(kind, content) -> str:
-    """One transcript line."""
-    return json.dumps({"type": kind, "message": {"role": kind, "content": content}})
-
-
-def user_text(text) -> str:
-    return entry("user", text)
-
-
-def assistant_text(text) -> str:
-    return entry("assistant", [{"type": "text", "text": text}])

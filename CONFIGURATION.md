@@ -1,35 +1,38 @@
 # Configure says-who
 
-Two settings configure the plugin: the plugin option `enforce`, which switches the blocking hooks on or off, and the environment variable `SAYS_WHO_STATE_DIR`, which names the directory where the hooks keep their record.
+This page describes the plugin's one setting, `enforce`, and the files its hooks keep on your computer.
 
-## Turn enforcement off
+## The enforce setting
 
-The `enforce` option defaults to on.
+| `enforce` | Claude marks its statements | Hooks send marked text back |
+| --- | --- | --- |
+| on (default) | yes | yes, a reply or a helper agent's report that holds `[?]` or `[.?]` |
+| off | yes | no, and the marks stay for you to read |
 
-| Setting | Effect |
-| --- | --- |
-| on | The rule text still reaches the model, and the hooks block a reply or a subagent report that carries a mark `[?]` or `[.?]`, sending back how to resolve it. |
-| off | The rule text still reaches the model, which still marks claims that lack a source. No hook blocks or sends a message, and none reads the record. |
+Change it inside Claude Code with `/plugin configure says-who@says-who`, or set it when you install:
 
-Set it through `/plugin configure` inside Claude Code, or at install with `claude plugin install --config enforce=false`. Restart Claude Code to apply a change. The `userConfig` mechanism that carries the option needs Claude Code 2.1.83 or later.
+```sh
+claude plugin install says-who@says-who --config enforce=false
+```
 
-Claude Code passes the option to each hook as `CLAUDE_PLUGIN_OPTION_ENFORCE`. A value of `false`, `0`, `no`, or `off`, in any letter case, turns enforcement off. An unset, empty, or other value leaves it on.
+Restart Claude Code to apply a change. [SETUP.md](SETUP.md#turn-the-checks-off) gives the terminal commands for a plugin that is already installed.
 
-## The record
+Claude Code passes the value to each hook in the environment variable `CLAUDE_PLUGIN_OPTION_ENFORCE`. The hooks read `false`, `0`, `no` and `off` as off, in any letter case, and anything else as on, an empty or missing value included.
 
-- Contents: a SHA-256 fingerprint of each line the hooks have shown Claude, never the line's text, and the number of times the current turn's reply has been sent back.
-- Lifetime: a record file left unused for a day is deleted at the next round of tool use.
+## The files the hooks keep
 
-[DESIGN.md, "The records the passes keep"](DESIGN.md#the-records-the-passes-keep) gives how each hook pass reads and writes it.
+With `enforce` on, the hooks keep three kinds of file in a folder named `verify-marks`, inside the data folder Claude Code gives the plugin, `~/.claude/plugins/data/says-who-says-who/`. With `enforce` off, they read and write none.
 
-## Where it lives
+No file holds any text from your conversation. A fingerprint is the SHA-256 hash of a marked line. The hooks compare fingerprints to skip a line they have already sent.
 
-| Condition | Directory |
-| --- | --- |
-| `SAYS_WHO_STATE_DIR` is set | that directory |
-| it is unset, and Claude Code sets `CLAUDE_PLUGIN_DATA`, as it does for every hook | `verify-marks` in that data directory |
-| neither is set | `says-who-verify-marks` in the system temporary directory |
+| Kind | Holds | File name | Deleted or replaced |
+| --- | --- | --- | --- |
+| Turn record | a fingerprint of each marked line found in a finished reply or report this turn, and how many times the hooks sent text back | `<id>-stop-sent.json` | for the main conversation, when Claude first finishes a reply in the next turn; for a helper agent, when that agent next starts or resumes |
+| Mid-turn record | a fingerprint of each marked line a hook listed for Claude while it was still working | `<id>.json` | kept for the session, since a hook lists each line once |
+| Turn position | the position in the transcript file where the current turn starts, so a hook reads only from there | `<hash>.scan-offset.json` | when a hook scans a later turn |
 
-## A directory the hooks cannot write
+`<id>` is the helper agent's id, or the session's id for the main conversation. `<hash>` is the SHA-256 hash of the transcript file's path.
 
-Point the variable at a directory the hooks can create and write. Without a record, a reply goes back at most once per turn, and the reminders while Claude works stop. [DESIGN.md, "What a pass decides"](DESIGN.md#what-a-pass-decides) gives each case.
+When Claude edits a file, starts a helper agent or messages one, in any session with `enforce` on, a hook deletes every file here that has not changed for a day. When you uninstall the plugin, Claude Code deletes the whole folder.
+
+If Claude Code gives the plugin no data folder, the hooks store nothing and send less back to Claude. [DESIGN.md says what changes](DESIGN.md#when-a-hook-cannot-store-a-record).

@@ -11,10 +11,31 @@ set -euo pipefail
 
 readonly APPLE_PYTHON3="${SAYS_WHO_APPLE_PYTHON3:-/usr/bin/python3}"
 
+readonly LONGEST_JUDGED_BYTES=250000
+
 REASON=''
 
 err() {
   printf '%s\n' "$*" >&2
+}
+
+#######################################
+# Drop each PATH entry that does not start with a slash, which the shell would
+# look up in the folder the session has open. Where none is left, name a folder
+# that does not exist, since bash reads an empty PATH as the current folder.
+# Globals:
+#   PATH
+#######################################
+keep_absolute_path_entries() {
+  local entry kept='' rest="${PATH:-}:"
+  while [[ -n "${rest}" ]]; do
+    entry="${rest%%:*}"
+    rest="${rest#*:}"
+    if [[ "${entry}" == /* ]]; then
+      kept+="${kept:+:}${entry}"
+    fi
+  done
+  PATH="${kept:-/nonexistent}"
 }
 
 #######################################
@@ -79,14 +100,53 @@ json_escape() {
 }
 
 #######################################
-# Print a string without its leading and trailing whitespace.
+# Print a string without the ASCII whitespace at its ends. It comes off in
+# blocks that double in size and then halve, since bash 3.2 rescans the whole
+# run at each character when one pattern strips it.
+# Arguments:
+#   The string.
+# Outputs:
+#   The stripped string, without a trailing newline.
+#######################################
+strip_ascii_whitespace() {
+  local LC_ALL=C
+  local text="$1" size=1
+
+  while ((size < ${#text})) && [[ "${text:0:size}" != *[![:space:]]* ]]; do
+    size=$((size * 2))
+  done
+  while ((size > 0)); do
+    if ((size <= ${#text})) && [[ "${text:0:size}" != *[![:space:]]* ]]; then
+      text="${text:size}"
+    fi
+    size=$((size / 2))
+  done
+
+  size=1
+  while ((size < ${#text})) && [[ "${text:${#text}-size}" != *[![:space:]]* ]]; do
+    size=$((size * 2))
+  done
+  while ((size > 0)); do
+    if ((size <= ${#text})) && [[ "${text:${#text}-size}" != *[![:space:]]* ]]; then
+      text="${text:0:${#text}-size}"
+    fi
+    size=$((size / 2))
+  done
+
+  printf '%s' "${text}"
+}
+
+#######################################
+# Print a string without its leading and trailing whitespace, as the person's
+# locale defines it.
 # Arguments:
 #   The string.
 # Outputs:
 #   The trimmed string, without a trailing newline.
 #######################################
 trim() {
-  local text="$1"
+  local text
+  text="$(strip_ascii_whitespace "$1")"
   text="${text#"${text%%[![:space:]]*}"}"
   text="${text%"${text##*[![:space:]]}"}"
   printf '%s' "${text}"
@@ -110,105 +170,32 @@ enforce_is_off() {
 }
 
 #######################################
-# Return 0 where the string is one valid JSON object, judged on bash builtins
-# alone. One regular expression checks every token, string escapes included,
-# and a stack machine then checks how the tokens nest. The text is split at
-# its quotes, so a string costs one loop step and a token outside strings
-# costs one match, which keeps a payload of about 1 MB within a hook's time
-# limit.
+# Return 0 where the payload may draw silence while the enforce option is off:
+# one valid JSON object, or text in braces too long to judge in a hook's time.
+# Globals:
+#   LONGEST_JUDGED_BYTES
 # Arguments:
-#   The string, already trimmed.
+#   The payload.
 # Returns:
-#   0 where the string is a JSON object, else 1.
+#   0 where the payload is accepted, else 1.
 #######################################
-json_is_object() {
-  local LC_ALL=C
-  local text="$1" part rest token kind want tail
-  local state=value stack='' in_string=false
-  local -a parts
-  local -r backslash=$'\\'
-  local -r delete=$'\177'
-  local -r hex='[0-9a-fA-F]'
-  local -r scalar_pattern='-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?|true|false|null'
-  local -r string_pattern='"([^"[:cntrl:]'"${backslash}"']|'"${delete}"'|'"${backslash}${backslash}"'(["'"${backslash}"'/bfnrt]|u'"${hex}"'{4}))*"'
-  local -r text_pattern='^\{([[:space:]]|[][{},:]|'"${string_pattern}"'|'"${scalar_pattern}"')*\}$'
-  local -r token_pattern='^[[:space:]]*([][{},:]|[^][{},:[:space:]]+)'
+payload_is_accepted() {
+  local payload="$1" folder=. bytes
 
-  if [[ ! "${text}" =~ ${text_pattern} ]]; then
-    return 1
-  fi
-
-  IFS='"' read -r -d '' -a parts <<<"${text}" || true
-  for part in "${parts[@]}"; do
-    if [[ "${in_string}" == true ]]; then
-      if [[ "${part}" == *"${backslash}" ]]; then
-        tail="${part##*[!"${backslash}"]}"
-        if ((${#tail} % 2 == 1)); then
-          continue
-        fi
-      fi
-      in_string=false
-      token='"'
-      rest=''
-    else
-      in_string=true
-      rest="${part}"
-      token=''
+  bytes="$(
+    LC_ALL=C
+    printf '%s' "${#payload}"
+  )"
+  if ((bytes <= LONGEST_JUDGED_BYTES)); then
+    if [[ "${BASH_SOURCE[0]}" == */* ]]; then
+      folder="${BASH_SOURCE[0]%/*}"
     fi
-
-    while :; do
-      if [[ -z "${token}" ]]; then
-        if [[ ! "${rest}" =~ ${token_pattern} ]]; then
-          break
-        fi
-        token="${BASH_REMATCH[1]}"
-        rest="${rest:${#BASH_REMATCH[0]}}"
-      fi
-
-      case "${token}" in
-        '{' | '}' | '[' | ']' | ',' | ':' | '"') kind="${token}" ;;
-        *)
-          if [[ ! "${token}" =~ ^(${scalar_pattern})$ ]]; then
-            return 1
-          fi
-          kind=v
-          ;;
-      esac
-
-      case "${state} ${kind}" in
-        'value v' | 'value "' | 'value_or_close v' | 'value_or_close "') state=after ;;
-        'value {' | 'value_or_close {')
-          stack+=o
-          state=key_or_close
-          ;;
-        'value [' | 'value_or_close [')
-          stack+=a
-          state=value_or_close
-          ;;
-        'key_or_close "' | 'key "') state=expect_colon ;;
-        'expect_colon :') state=value ;;
-        'after ,')
-          if [[ "${stack}" == *o ]]; then state=key; else state=value; fi
-          ;;
-        'value_or_close ]' | 'after ]' | 'key_or_close }' | 'after }')
-          if [[ "${kind}" == '}' ]]; then want=o; else want=a; fi
-          if [[ "${stack}" != *"${want}" ]]; then
-            return 1
-          fi
-          stack="${stack%?}"
-          if [[ -z "${stack}" ]]; then state=finished; else state=after; fi
-          ;;
-        *) return 1 ;;
-      esac
-
-      if [[ "${kind}" == '"' && "${in_string}" == false ]]; then
-        break
-      fi
-      token=''
-    done
-  done
-
-  [[ "${state}" == finished ]]
+    # shellcheck source=hooks/json-object.sh
+    source "${folder}/json-object.sh"
+    json_is_object "$(trim "${payload}")"
+    return
+  fi
+  [[ "${payload}" =~ ^[[:space:]]*\{ && "${payload}" =~ \}[[:space:]]*$ ]]
 }
 
 #######################################
@@ -239,13 +226,9 @@ report_not_found() {
     active=true
   fi
 
-  # Where the option is off, only one valid JSON object counts as readable, so
-  # a truncated or malformed payload stays blocked whatever event name it carries.
-  payload="$(trim "${payload}")"
   case "${event}" in
     PostToolBatch | PreToolUse | Stop | SubagentStop)
-      if enforce_is_off && [[ "${payload}" == '{'*'}' ]] &&
-        json_is_object "${payload}"; then
+      if enforce_is_off && payload_is_accepted "${payload}"; then
         exit 0
       fi
       ;;
@@ -288,8 +271,12 @@ report_not_found() {
 #   The hook script, then its own arguments.
 #######################################
 main() {
+  keep_absolute_path_entries
   if find_python3; then
-    exec python3 "$@"
+    # -I ignores PYTHONPATH and leaves the script's folder off the import path,
+    # -S skips sitecustomize and .pth files, and -B writes no bytecode.
+    # https://docs.python.org/3/using/cmdline.html
+    exec python3 -I -S -B "$@"
   fi
   report_not_found
 }

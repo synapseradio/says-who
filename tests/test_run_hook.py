@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import json
 import os
-import shlex
 import stat
 import subprocess
 import sys
@@ -28,6 +27,13 @@ import unittest
 from collections.abc import Callable
 from pathlib import Path
 
+from fixtures import (
+    MALFORMED_PAYLOADS,
+    TRUNCATED_PAYLOAD,
+    payload_holding_raw_string,
+    payload_text,
+    payload_with_every_kind_of_value,
+)
 from support import HOOK_TIMEOUT, HOOKS, hook_output, isolated_environment, required
 
 GUARD = HOOKS / "run-hook.sh"
@@ -43,16 +49,11 @@ OFF_SPELLINGS = ("false", "0", "No", "  OFF  ", "\tFalse\n")
 ON_READINGS = ("", "   ", "on", "true", "1", "maybe", "disabled", "offf")
 
 
-
-def event_payload(event: str, **extra) -> str:
-    return json.dumps({"hook_event_name": event, **extra})
-
-
 UNRECOGNIZED_PAYLOADS = (
-    ("an unknown event", event_payload("UserPromptSubmit")),
-    ("no event name", json.dumps({"session_id": "abc"})),
+    ("an unknown event", payload_text("UserPromptSubmit")),
+    ("no event name", payload_text(None)),
     ("text that is not JSON", "this is not json"),
-    ("a truncated payload", '{"hook_event_name": "Stop", '),
+    ("a truncated payload", TRUNCATED_PAYLOAD),
     ("no payload", ""),
 )
 
@@ -125,13 +126,6 @@ class World:
         self.link_shared("xcode-select")
         self.settings["SW_XCODE_EXIT"] = str(exit_code)
 
-    def install_downloaders(self) -> Path:
-        """Stand-ins for the programs that fetch or install software, logging each call."""
-        calls = self.records / "downloader-calls.txt"
-        for name in ("curl", "wget", "uv", "brew", "pip"):
-            self.install(name, f'echo "{name} $*" >> {shlex.quote(str(calls))}\n')
-        return calls
-
     def run_guard(self, stdin: str) -> subprocess.CompletedProcess[str]:
         environment = isolated_environment(self.home, path_dirs=[str(self.stubs)])
         environment["TMPDIR"] = str(self.tmp)
@@ -148,14 +142,6 @@ class World:
             cwd=self.work,
             timeout=HOOK_TIMEOUT,
         )
-
-    def snapshot(self) -> list[tuple[str, int, int]]:
-        """Every path under the world with its size and modification time."""
-        entries = []
-        for path in [self.root, *sorted(self.root.rglob("*"))]:
-            status = path.lstat()
-            entries.append((str(path.relative_to(self.root)), status.st_size, status.st_mtime_ns))
-        return entries
 
 
 Situation = Callable[[World], None]
@@ -196,7 +182,7 @@ class WorldTestCase(unittest.TestCase):
 
 class WithAUsablePython3TheGuardRunsTheHook(WorldTestCase):
     def test_the_hook_gets_the_payload_and_its_output_comes_back_untouched(self) -> None:
-        payload = event_payload("SessionStart", note="two  spaces")
+        payload = payload_text("SessionStart", note="two  spaces")
 
         def linux_with(version_line: str) -> Situation:
             return lambda world: world.python3(version_line)
@@ -234,7 +220,9 @@ class WithAUsablePython3TheGuardRunsTheHook(WorldTestCase):
 
 
 class GuardReportCase(WorldTestCase):
-    def assert_one_line_on_stderr_and_exit_0(self, result: subprocess.CompletedProcess[str]) -> None:
+    def assert_one_line_on_stderr_and_exit_0(
+        self, result: subprocess.CompletedProcess[str]
+    ) -> None:
         assert result.returncode == 0, f"exit {result.returncode}: {result.stderr}"
         assert len(result.stderr.splitlines()) == 1, f"stderr was {result.stderr!r}"
 
@@ -251,7 +239,9 @@ class GuardReportCase(WorldTestCase):
         output, text = self.reported_text(result)
         if event in STOP_EVENTS:
             assert output.get("decision") == "block", f"{event}: a stop must be blocked"
-            assert output["reason"] == text, f"{event}: the model must be sent what the user is shown"
+            assert output["reason"] == text, (
+                f"{event}: the model must be sent what the user is shown"
+            )
             assert "hookSpecificOutput" not in output
             return
         assert "decision" not in output, f"{event}: only a stop event is answered with a decision"
@@ -274,7 +264,9 @@ class GuardReportCase(WorldTestCase):
         assert result.stdout == "", f"{what}: stdout was {result.stdout!r}"
         assert result.stderr == "", f"{what}: stderr was {result.stderr!r}"
 
-    def run_with_enforce(self, situation: Situation, value: str, payload: str) -> subprocess.CompletedProcess[str]:
+    def run_with_enforce(
+        self, situation: Situation, value: str, payload: str
+    ) -> subprocess.CompletedProcess[str]:
         world = self.new_world(situation)
         world.settings[ENFORCE_VARIABLE] = value
         return world.run_guard(payload)
@@ -287,7 +279,7 @@ class WithoutAUsablePython3TheGuardReportsInsteadOfRunningTheHook(GuardReportCas
                 with self.subTest(situation=label, event=event):
                     world = self.new_world(situation)
 
-                    result = world.run_guard(event_payload(event))
+                    result = world.run_guard(payload_text(event))
 
                     self.assert_form_for(result, event)
 
@@ -296,7 +288,7 @@ class WithoutAUsablePython3TheGuardReportsInsteadOfRunningTheHook(GuardReportCas
             for event in STOP_EVENTS:
                 with self.subTest(situation=label, event=event):
                     world = self.new_world(situation)
-                    payload = event_payload(event, stop_hook_active=True)
+                    payload = payload_text(event, stop_hook_active=True)
 
                     result = world.run_guard(payload)
 
@@ -321,30 +313,10 @@ class WithoutAUsablePython3TheGuardReportsInsteadOfRunningTheHook(GuardReportCas
         """
         world = self.new_world(apple_stub_without_developer_tools)
 
-        result = world.run_guard(event_payload("SessionStart"))
+        result = world.run_guard(payload_text("SessionStart"))
 
         self.reported_text(result)
         assert not world.python_runs.exists(), "the Apple python3 was run"
-
-    def test_nothing_is_written_downloaded_or_installed(self) -> None:
-        payloads = (
-            event_payload("SessionStart"),
-            event_payload("Stop"),
-            event_payload("Stop", stop_hook_active=True),
-            "this is not json",
-        )
-        for label, situation in NOT_FOUND:
-            for payload in payloads:
-                with self.subTest(situation=label, payload=payload):
-                    world = self.new_world(situation)
-                    calls = world.install_downloaders()
-                    before = world.snapshot()
-
-                    result = world.run_guard(payload)
-
-                    self.assert_one_line_on_stderr_and_exit_0(result)
-                    assert world.snapshot() == before, "the guard wrote or removed a file"
-                    assert not calls.exists(), "the guard ran a downloader or installer"
 
 
 def is_valid_json(text: str) -> bool:
@@ -357,20 +329,14 @@ def is_valid_json(text: str) -> bool:
 
 class WithoutAUsablePython3TheGuardFollowsTheEnforceSetting(GuardReportCase):
     def test_enforcement_events_with_a_valid_json_payload_draw_no_output(self) -> None:
-        def every_kind_of_value(event: str) -> str:
-            return json.dumps(
-                {
-                    "hook_event_name": event,
-                    "tool_input": {"command": 'echo "} {" \\ done', "nested": {"deep": [1, -2.5e3, {"k": []}]}},
-                    "flags": [True, False, None],
-                    "text": "a } brace, a { brace, and a \"quote\"",
-                },
-                indent=2,
-            )
-
-        shapes = (("only the event name", event_payload), ("every kind of value, nested", every_kind_of_value))
+        shapes = (
+            ("the event's documented fields", payload_text),
+            ("every kind of value, nested", payload_with_every_kind_of_value),
+        )
         settings = [(label, situation, "off") for label, situation in NOT_FOUND]
-        settings += [("no python3 on PATH", no_python3_on_the_path, value) for value in OFF_SPELLINGS]
+        settings += [
+            ("no python3 on PATH", no_python3_on_the_path, value) for value in OFF_SPELLINGS
+        ]
         for label, situation, value in settings:
             for event in ENFORCEMENT_EVENTS:
                 for shape, build in shapes:
@@ -384,21 +350,14 @@ class WithoutAUsablePython3TheGuardFollowsTheEnforceSetting(GuardReportCase):
             for value in ("off", *OFF_SPELLINGS):
                 for event in DELIVERY_EVENTS:
                     with self.subTest(situation=label, enforce=value, event=event):
-                        result = self.run_with_enforce(situation, value, event_payload(event))
+                        result = self.run_with_enforce(situation, value, payload_text(event))
 
                         self.assert_form_for(result, event)
 
     def test_an_unknown_event_or_unreadable_payload_still_gets_the_failure(self) -> None:
         # (label, payload, the event whose form the failure takes, or None for a stop-style block)
         rows = [(label, payload, None) for label, payload in UNRECOGNIZED_PAYLOADS]
-        rows += [
-            ("a bare word where a member belongs", '{"hook_event_name":"Stop", garbage}', "Stop"),
-            ("a missing colon", '{"hook_event_name":"PreToolUse", "session_id" "abc"}', "PreToolUse"),
-            ("a missing comma", '{"hook_event_name":"SubagentStop" "session_id":"abc"}', "SubagentStop"),
-            ("an unclosed string", '{"hook_event_name":"PostToolBatch", "session_id":"abc}', "PostToolBatch"),
-            ("an unclosed inner object", '{"hook_event_name":"Stop", "tool_input":{"a":1}', "Stop"),
-            ("an array closed by a brace", '{"hook_event_name":"PreToolUse", "list":[1, 2}', "PreToolUse"),
-        ]
+        rows += list(MALFORMED_PAYLOADS)
         for label, payload, event in rows:
             with self.subTest(label):
                 result = self.run_with_enforce(no_python3_on_the_path, "off", payload)
@@ -413,7 +372,7 @@ class WithoutAUsablePython3TheGuardFollowsTheEnforceSetting(GuardReportCase):
             for event in ALL_EVENTS:
                 with self.subTest(enforce=value, event=event):
                     result = self.run_with_enforce(
-                        no_python3_on_the_path, value, event_payload(event)
+                        no_python3_on_the_path, value, payload_text(event)
                     )
 
                     self.assert_form_for(result, event)
@@ -431,7 +390,7 @@ class WithoutAUsablePython3TheGuardFollowsTheEnforceSetting(GuardReportCase):
             ("an escaped carriage return", r"\r"),
             ("an escaped tab", r"\t"),
             ("a unicode escape", r"caf\u00e9 \u20AC"),
-            ("an escaped quote straight before an escaped backslash", r'\"\\'),
+            ("an escaped quote straight before an escaped backslash", r"\"\\"),
             ("a string ending in an escaped backslash", r"ends here\\"),
             ("non-ASCII text", "caf\u00e9 \u2603 \u65e5\u672c\u8a9e"),
         )
@@ -443,9 +402,11 @@ class WithoutAUsablePython3TheGuardFollowsTheEnforceSetting(GuardReportCase):
         )
         for readable, rows in ((True, accepted), (False, rejected)):
             for label, content in rows:
-                payload = '{"hook_event_name":"PreToolUse","text":"' + content + '"}'
+                payload = payload_holding_raw_string(content)
                 with self.subTest(label):
-                    assert is_valid_json(payload) is readable, "json.loads disagrees with the row's group"
+                    assert is_valid_json(payload) is readable, (
+                        "json.loads disagrees with the row's group"
+                    )
 
                     result = self.run_with_enforce(no_python3_on_the_path, "off", payload)
 

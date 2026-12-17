@@ -1,22 +1,17 @@
 # Epistemic marks
 
-This plugin delivers everything below the divider into each session and
-subagent at its start, with the `enforce` setting on or off. Text above the
-divider stays on disk.
+Each time Claude Code starts a session or a subagent, a hook sends Claude
+everything below the divider, with the `enforce` setting on or off. No hook
+sends the text above it.
 
-The body below teaches laying a mark: whether a claim takes one, and which.
-It holds nothing about resolving a mark. With `enforce` on, the hooks send
-that in their messages when they find a mark.
+Claude reads below whether a claim takes a mark, and which one. With
+`enforce` on, the hooks send Claude what to do about a mark when they find
+one.
 
-The body is this rule's one home. This plugin ships it and delivers it, and
-reaches only for the copy here. The body opens on one sentence that states
-the rule's scope and aim, and holds only instructions after it.
-
-A plugin update replaces this file, so an edit made here does not survive an
-update. The plugin delivers this file as shipped, and no setting points
-delivery at another file. `claude plugin disable says-who@says-who`
-stops delivery and enforcement together after a reload. `disableAllHooks`
-silences the hooks of every plugin at once.
+When you update the plugin, Claude Code replaces this file, so you lose any
+edit you made here. To stop the hooks from sending this text and from
+checking for marks, run `claude plugin disable says-who@says-who` and restart
+Claude Code.
 
 ---
 

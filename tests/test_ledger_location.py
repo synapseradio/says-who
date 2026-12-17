@@ -2,13 +2,14 @@
 
     uv run --no-project --python 3.14 python -m unittest discover -s tests -p test_ledger_location.py -v
 
-README.md names three locations, in order: SAYS_WHO_STATE_DIR, then
-`verify-marks` under CLAUDE_PLUGIN_DATA, then `says-who-verify-marks`
-in the system temporary directory.
+The record goes in a `verify-marks` folder inside the folder named by
+CLAUDE_PLUGIN_DATA, which Claude Code exports to every hook and keeps across
+plugin updates (https://code.claude.com/docs/en/plugins-reference). Where the
+variable is unset or empty, no record is kept anywhere. The folder name and
+the absence of a fallback are the plugin's own decisions, which no page states.
 """
 
 import os
-import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -16,24 +17,16 @@ from unittest.mock import patch
 from says_who.ledger import state_dir
 
 
-class TheStateDirectoryTakesTheFirstLocationNamed(unittest.TestCase):
-    def test_the_record_goes_where_the_readme_says(self) -> None:
+class TheRecordLivesOnlyInThePluginsDataDirectory(unittest.TestCase):
+    def test_the_record_goes_under_plugin_data_or_nowhere(self) -> None:
         rows = (
             (
-                "the override wins over everything",
-                {"SAYS_WHO_STATE_DIR": "/tmp/explicit", "CLAUDE_PLUGIN_DATA": "/tmp/data"},
-                Path("/tmp/explicit"),
-            ),
-            (
-                "plugin data comes next",
+                "plugin data is named",
                 {"CLAUDE_PLUGIN_DATA": "/tmp/data"},
                 Path("/tmp/data") / "verify-marks",
             ),
-            (
-                "the system temporary directory is the last resort",
-                {},
-                Path(tempfile.gettempdir()) / "says-who-verify-marks",
-            ),
+            ("plugin data is unset", {}, None),
+            ("plugin data is empty", {"CLAUDE_PLUGIN_DATA": ""}, None),
         )
         for label, env, expected in rows:
             with self.subTest(label), patch.dict(os.environ, env, clear=True):

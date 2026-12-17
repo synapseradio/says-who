@@ -1,28 +1,32 @@
 # Set up says-who
 
-Install says-who for a person by running the commands below in order. After each command, compare its output with the text given here. If the output differs, stop, and tell the person which step failed and what it printed.
+Follow these steps to install, confirm, change or remove says-who. They are written for an AI agent doing this for a person, and a person can follow them too.
 
-Restarting Claude Code is the person's step, since you cannot restart their session. Each place that needs it says so.
+Run the commands in order, and compare each output with the text given under it. If the output differs, stop, and tell the person which step failed and what the command printed.
+
+In a person's own terminal, Claude Code shortens its messages: `Successfully installed plugin` appears as `Installed plugin`, and the other messages that start with `Successfully` change the same way.
+
+An agent cannot restart the person's session, so ask the person to restart Claude Code wherever a step calls for it.
 
 ## 1. Check the requirements
 
 1. Run `claude --version`.
 
-   The output must show `2.1.268` or a later version. If the version is earlier, run `claude update`.
+   The output shows `2.1.271` or a later version. If the version is earlier, run `claude update`.
 
-2. Run this command:
+2. Run `ls /bin/bash`.
 
-   ```sh
-   command -v python3
-   ```
+   The output is `/bin/bash`. Every hook starts with that program. If it is missing, as on NixOS, stop and tell the person that Claude Code cannot run the plugin's hooks on this system.
 
-   The output is the path of a `python3`. On macOS, when the path is `/usr/bin/python3`, run `xcode-select -p` next; it must exit 0. Without Apple's Command Line Tools, `/usr/bin/python3` is a placeholder that opens an install dialog on the person's screen when run, so run nothing else against it.
+3. Run `command -v python3`.
 
-3. Run `python3 --version`.
+   The output is the path of a `python3`. If the path is `/usr/bin/python3` on macOS, run `xcode-select -p` next, which must exit 0. If it fails, skip step 4: without Apple's Command Line Tools, running that `python3` opens an install dialog on the person's screen.
 
-   The output must show `Python 3.9` or a later version. The hooks run on this `python3`, and the plugin installs no Python of its own.
+4. Run `python3 --version`.
 
-   If `python3` is missing or older, or the macOS check above failed, the plugin still installs, but its hooks deliver no rule text and run no checks, and say so in each session. Tell the person, ask whether to continue, and name the fix: a `python3` of 3.9 or later on the `PATH`, or on a Mac, Apple's Command Line Tools.
+   The output shows `Python 3.9` or a later version.
+
+If step 3 or 4 fails, tell the person and ask whether to continue. The plugin still installs, but Claude gets no instructions about marks and nothing is checked. [Read in the README what the person sees in that case](README.md#install). The fix is a `python3` of 3.9 or later on the `PATH`, or on a Mac, Apple's Command Line Tools.
 
 ## 2. Install
 
@@ -32,7 +36,7 @@ Restarting Claude Code is the person's step, since you cannot restart their sess
    claude plugin marketplace add synapseradio/says-who
    ```
 
-   The output ends with `Successfully added marketplace: says-who (declared in user settings)`. On a repeat run it says `already on disk`, which is not an error.
+   The output contains `Successfully added marketplace: says-who`. On a repeat run it contains `already on disk`, which is not an error.
 
    If the clone over SSH fails, run this command instead:
 
@@ -46,44 +50,62 @@ Restarting Claude Code is the person's step, since you cannot restart their sess
    claude plugin install says-who@says-who
    ```
 
-   The output ends with `Successfully installed plugin: says-who@says-who (scope: user)`. On a repeat run it says `is already installed`, which is not an error.
+   The output contains `Successfully installed plugin: says-who@says-who (scope: user)`. On a repeat run it contains `is already installed`, which is not an error.
 
-   The `enforce` setting starts on. Where the person wants the marks without the hooks acting on them, run this command in its place:
+   A line about one `userConfig` option that is not yet set can follow. It refers to `enforce`, which stays on until someone sets it.
 
-   ```sh
-   claude plugin install says-who@says-who --config enforce=false
-   ```
+If the person wants the marks without the checks, add `--config enforce=false` to the second command.
 
 ## 3. Confirm the plugin is active
 
 1. Run `claude plugin list`.
 
-   The section for `says-who@says-who` contains `Status: ✔ enabled`.
+   The entry for `says-who@says-who` contains `Status: ✔ enabled`.
 
 2. Run `claude plugin details says-who@says-who`.
 
-   The output contains `Hooks (6)  SessionStart, SubagentStart, PostToolBatch, PreToolUse, Stop, SubagentStop`.
+   The output contains `Hooks (6)`, followed by `SessionStart, SubagentStart, PostToolBatch, PreToolUse, Stop, SubagentStop`.
 
-## 4. Hand over to the person
+3. Tell the person which steps passed, and ask them to restart Claude Code. Claude Code runs the plugin's hooks from the next session on.
 
-Tell the person which checks passed, then ask them to restart Claude Code, or run `/reload-plugins` in the open session. The plugin acts from the next session start.
+These commands write every setting the plugin needs, so leave the settings files alone.
 
-The commands above write every setting the plugin needs, so edit no settings file by hand.
+## Turn the checks off
 
-## Turn enforcement off
+With `enforce` off, Claude still marks its statements, and no hook sends anything back. [CONFIGURATION.md](CONFIGURATION.md#the-enforce-setting) describes the setting.
 
-With `enforce` off, Claude still marks unsourced statements, and no hook blocks a reply or sends a message. [CONFIGURATION.md](CONFIGURATION.md) describes the setting.
-
-For a plugin already installed, run these commands in order:
+A person can type `/plugin configure says-who@says-who` inside Claude Code, change the value, and restart. An agent runs these commands instead:
 
 1. Run `claude plugin uninstall says-who@says-who`.
+
+   The output contains `Successfully uninstalled plugin: says-who (scope: user)`.
+
 2. Run `claude plugin install says-who@says-who --config enforce=false`.
-3. Ask the person to restart Claude Code, which applies the change.
 
-The person can instead change the setting through `/plugin configure` inside Claude Code, then restart it.
+   The output contains `Successfully installed plugin: says-who@says-who (scope: user)`.
 
-To turn enforcement on again, run the same steps with `--config enforce=true`.
+3. Ask the person to restart Claude Code.
 
-## Turn the plugin off
+To turn the checks on again, follow the same steps with `--config enforce=true`.
 
-Run `claude plugin disable says-who@says-who`. The output ends with `Successfully disabled plugin: says-who (scope: user)`. Then ask the person to restart Claude Code. `claude plugin enable says-who@says-who` turns it back on.
+## Turn the whole plugin off for a while
+
+1. Run `claude plugin disable says-who@says-who`.
+
+   The output contains `Successfully disabled plugin: says-who (scope: user)`.
+
+2. Ask the person to restart Claude Code.
+
+To turn it back on, run `claude plugin enable says-who@says-who`, then ask for another restart.
+
+## Remove the plugin
+
+1. Run `claude plugin uninstall says-who@says-who`.
+
+   The output contains `Successfully uninstalled plugin: says-who (scope: user)`. Claude Code also deletes the `enforce` setting and the files the plugin kept.
+
+2. Run `claude plugin marketplace remove says-who`.
+
+   The output contains `Successfully removed marketplace: says-who`.
+
+3. Ask the person to restart Claude Code.

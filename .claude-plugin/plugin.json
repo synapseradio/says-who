@@ -1,7 +1,7 @@
 {
 	"name": "says-who",
-	"version": "2.0.0",
-	"description": "Delivers a rule text that has the model mark each claim lacking a source. With the enforce setting on, its hooks block a reply or a subagent report that carries a mark and send back how to resolve it.",
+	"version": "1.0.0",
+	"description": "Claude marks each statement it has no source for. Hooks send a reply or subagent report that still carries a mark back to be sourced or cut. The `enforce` setting turns the hooks' checks off and keeps the marks.",
 	"license": "MIT",
 	"keywords": ["hooks", "verification", "epistemics", "evidence"],
 	"userConfig": {
