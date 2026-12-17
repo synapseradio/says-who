@@ -116,7 +116,7 @@ def last_turn_entries(transcript_path) -> list[dict]:
     """
     try:
         size = os.path.getsize(transcript_path)
-    except OSError:
+    except (OSError, ValueError):
         return []
 
     directory = state_dir()

@@ -88,5 +88,15 @@ class AnUnreadableTranscriptLineDoesNotStopTheCheck(HostileCase):
         assert result is None, f"the hook printed {result}"
 
 
+class ATranscriptPathNoFileCanHaveDoesNotStopTheCheck(HostileCase):
+    def test_a_marked_reply_beside_such_a_path_is_blocked(self) -> None:
+        for name, path in (("null character", "a\0b"), ("lone surrogate", LONE_SURROGATE)):
+            with self.subTest(path=name):
+                code, stderr, result = self.run_stop(stop(UNSOURCED_CLAIM, transcript_path=path))
+
+                assert code == 0, stderr
+                assert required(result)["decision"] == "block"
+
+
 if __name__ == "__main__":
     unittest.main()
