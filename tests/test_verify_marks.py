@@ -41,7 +41,7 @@ from support import (
     required,
 )
 
-from says_who.ledger import fingerprint, state_path, write_turn
+from says_who.ledger import STATE_DIR_NAME, fingerprint, turn_path, write_turn
 from says_who.messages import at_limit_line, mid_turn_line, sent_back_line
 from says_who.passes import BLOCK_CAP
 
@@ -270,10 +270,10 @@ class ABatchShowsEachMarkedLineOnceAndNeverBlocks(MarkCase):
 
     def test_a_line_the_turn_record_holds_is_not_sent_again(self) -> None:
         transcript = self.transcript(user_text(USER_REQUEST), assistant_text(UNSOURCED_CLAIM))
-        directory = self.root / "data" / "verify-marks"
+        directory = self.root / "data" / STATE_DIR_NAME
         directory.mkdir(parents=True)
         assert write_turn(
-            state_path(directory, "session-three-stop-sent"), [fingerprint(UNSOURCED_CLAIM)], 1
+            turn_path(directory, {"session_id": "session-three"}), [fingerprint(UNSOURCED_CLAIM)], 1
         )
 
         assert self.batch(transcript, "session-three") is None, "a block already listed the line"

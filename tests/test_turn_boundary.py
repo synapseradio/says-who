@@ -25,10 +25,9 @@ from support import (
     STOP,
     SUBAGENT_START,
     SUBAGENT_STOP,
-    hook_output,
+    HookCase,
     isolated_environment,
     required,
-    run_hook,
 )
 
 from says_who.scan import last_turn_text
@@ -52,13 +51,8 @@ class InjectedTextContinuesTheTurn(unittest.TestCase):
                 assert texts == [DRAFT_CLAIM, REWRITTEN_CLAIM], texts
 
 
-class AMessageThatSetsAnAgentToWorkStartsATurn(unittest.TestCase):
+class AMessageThatSetsAnAgentToWorkStartsATurn(HookCase):
     SENDERS = ("human", "coordinator", "peer")
-
-    def setUp(self) -> None:
-        scratch = tempfile.TemporaryDirectory()
-        self.addCleanup(scratch.cleanup)
-        self.root = Path(scratch.name)
 
     def reports(self, sender, *, delegate) -> tuple[Path, dict[str, str]]:
         home = self.root / f"{sender}-{'delegate' if delegate else 'main'}"
@@ -75,8 +69,7 @@ class AMessageThatSetsAnAgentToWorkStartsATurn(unittest.TestCase):
         lines.append(message_to_finished_subagent(sender))
         write_transcript(transcript, *lines)
         if delegate:
-            code, _, stderr = run_hook(subagent_start(), env=env, script=SUBAGENT_START)
-            assert code == 0, stderr
+            self.run_pass(SUBAGENT_START, subagent_start(), env=env)
         return transcript, env
 
     def report(self, transcript, env, message, *, again, delegate) -> dict | None:
@@ -86,11 +79,7 @@ class AMessageThatSetsAnAgentToWorkStartsATurn(unittest.TestCase):
             )
         else:
             payload = stop(message, stop_hook_active=again, transcript_path=str(transcript))
-        code, stdout, stderr = run_hook(
-            payload, env=env, script=SUBAGENT_STOP if delegate else STOP
-        )
-        assert code == 0, f"{stdout}{stderr}"
-        return hook_output(stdout)
+        return self.run_pass(SUBAGENT_STOP if delegate else STOP, payload, env=env)
 
     def test_a_corrected_report_goes_through_after_the_message(self) -> None:
         for delegate in (False, True):

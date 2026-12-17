@@ -1,36 +1,26 @@
-import json
 import os
-import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
 from fixtures import EARLIER_REQUEST, USER_REQUEST, assistant_text, tool_result, user_text
-from support import isolated_environment
+from support import isolated_environment, scratch_directory
 
-from says_who.scan import last_turn_entries
-
-TOOL_RESULT = tool_result()
-
-
-def parsed(*lines: str) -> list[dict]:
-    return [json.loads(line) for line in lines]
+from says_who.scan import last_turn_text
 
 
 class AResumedScanMatchesAFreshRead(unittest.TestCase):
     def setUp(self) -> None:
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.root = Path(self._tmp.name)
+        self.root = scratch_directory(self)
         self.transcript = self.root / "transcript.jsonl"
         self.written: list[str] = []
 
-    def _scan(self, plugin_data: Path) -> list[dict]:
+    def _scan(self, plugin_data: Path) -> list[str]:
         env = isolated_environment(self.root / "home", plugin_data=plugin_data)
         with mock.patch.dict(os.environ, env, clear=True):
-            return last_turn_entries(self.transcript)
+            return last_turn_text(self.transcript)
 
-    def _check(self, expected: list[dict], when: str) -> None:
+    def _check(self, expected: list[str], when: str) -> None:
         resumed = self._scan(self.root / "data")
         fresh = self._scan(self.root / f"fresh-{when.replace(' ', '-')}")
         assert fresh == expected, f"a fresh read after {when} is not the turn written"
@@ -48,15 +38,15 @@ class AResumedScanMatchesAFreshRead(unittest.TestCase):
             assistant_text("second answer"),
             assistant_text("third answer"),
         )
-        self._append(question, first, TOOL_RESULT, second)
-        self._check(parsed(first, TOOL_RESULT, second), "the first pass")
+        self._append(question, first, tool_result(), second)
+        self._check(["first answer", "second answer"], "the first pass")
 
         self._append(third)
-        self._check(parsed(first, TOOL_RESULT, second, third), "the turn continues")
+        self._check(["first answer", "second answer", "third answer"], "the turn continues")
 
         follow_up, reply = user_text(EARLIER_REQUEST), assistant_text("reply two")
         self._append(follow_up, reply)
-        self._check(parsed(reply), "a new user message")
+        self._check(["reply two"], "a new user message")
 
         replacement = assistant_text("c")
         self.transcript.write_text(replacement + "\n")
@@ -64,7 +54,7 @@ class AResumedScanMatchesAFreshRead(unittest.TestCase):
             len(line) + 1 for line in self.written[: self.written.index(follow_up) + 1]
         )
         assert self.transcript.stat().st_size < saved_offset, "the replacement must be shorter"
-        self._check(parsed(replacement), "the file is replaced by a shorter one")
+        self._check(["c"], "the file is replaced by a shorter one")
 
 
 if __name__ == "__main__":

@@ -5,7 +5,14 @@ import unittest
 from pathlib import Path
 
 from fixtures import session_start, subagent_start
-from support import PLUGIN_ROOT, SESSION_START, SUBAGENT_START, isolated_environment, run_hook
+from support import (
+    PLUGIN_ROOT,
+    SESSION_START,
+    SUBAGENT_START,
+    HookCase,
+    isolated_environment,
+    required,
+)
 
 from says_who.delivery import RULE_BODY
 
@@ -25,7 +32,7 @@ def plugin_shipping(root: Path, rule: str) -> None:
     shipped.write_text(rule)
 
 
-class TheHookDeliversTheShippedRuleOnEveryStart(unittest.TestCase):
+class TheHookDeliversTheShippedRuleOnEveryStart(HookCase):
     shipped: Path
 
     @classmethod
@@ -41,14 +48,11 @@ class TheHookDeliversTheShippedRuleOnEveryStart(unittest.TestCase):
             ("a start after a compaction", SESSION_START, session_start(source="compact")),
             ("a subagent start", SUBAGENT_START, subagent_start()),
         )
+        env = isolated_environment(self.root / "home")
         for label, script, payload in starts:
-            with self.subTest(start=label), tempfile.TemporaryDirectory() as scratch:
-                env = isolated_environment(Path(scratch) / "home")
-                code, out, err = run_hook(
-                    payload, env=env, script=self.shipped / script.relative_to(PLUGIN_ROOT)
-                )
-                assert code == 0, err
-                output = json.loads(out)
+            with self.subTest(start=label):
+                shipped = self.shipped / script.relative_to(PLUGIN_ROOT)
+                output = required(self.run_pass(shipped, payload, env=env))
                 specific = output["hookSpecificOutput"]
                 assert specific["hookEventName"] == payload["hook_event_name"]
                 assert specific["additionalContext"] == BELOW_DIVIDER, (

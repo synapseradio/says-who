@@ -1,12 +1,10 @@
-import json
 import os
 import re
 from pathlib import Path
 
-from .ledger import fingerprint, prepare, read_json, state_dir, write_json
+from .hookio import parse_json
+from .ledger import offset_path, prepare, read_json, state_dir, write_json
 from .marks import MARK_NAMES, MARKS
-
-SCAN_STATE_SUFFIX = ".scan-offset.json"
 
 INLINE_CODE = re.compile(r"(?<!`)(`+)(?!`).+?(?<!`)\1(?!`)")
 
@@ -64,11 +62,6 @@ def is_real_user_entry(entry) -> bool:
     return False
 
 
-def _turn_state_path(directory, transcript_path) -> Path:
-    resolved = str(Path(transcript_path).resolve())
-    return directory / f"{fingerprint(resolved)}{SCAN_STATE_SUFFIX}"
-
-
 def _load_turn_start(path) -> int:
     data = read_json(path)
     offset = data.get("turn_start_offset") if isinstance(data, dict) else None
@@ -76,22 +69,13 @@ def _load_turn_start(path) -> int:
 
 
 def last_turn_text(transcript_path) -> list[str]:
-    return [
-        text
-        for entry in last_turn_entries(transcript_path)
-        if entry.get("type") == "assistant"
-        for text in text_blocks(entry.get("message", {}))
-    ]
-
-
-def last_turn_entries(transcript_path) -> list[dict]:
     try:
         size = os.path.getsize(transcript_path)
     except (OSError, ValueError):
         return []
 
     directory = state_dir()
-    state_path = _turn_state_path(directory, transcript_path) if prepare(directory) else None
+    state_path = offset_path(directory, transcript_path) if prepare(directory) else None
     start = _load_turn_start(state_path)
     if start > size:
         start = 0
@@ -107,17 +91,14 @@ def last_turn_entries(transcript_path) -> list[dict]:
                 line = raw_line.decode("utf-8", errors="replace").strip()
                 if not line:
                     continue
-                try:
-                    entry = json.loads(line)
-                except (ValueError, RecursionError):
-                    continue
+                entry = parse_json(line)
                 if not isinstance(entry, dict) or not isinstance(entry.get("message", {}), dict):
                     continue
                 if is_real_user_entry(entry):
                     turn = []
                     boundary = position
-                elif entry.get("type") in ("assistant", "user"):
-                    turn.append(entry)
+                elif entry.get("type") == "assistant":
+                    turn.extend(text_blocks(entry.get("message", {})))
     except OSError:
         return []
 
@@ -229,7 +210,7 @@ def batch_transcript(payload) -> str:
         return session
     if not session:
         return ""
-    stem = session[: -len(".jsonl")] if session.endswith(".jsonl") else session
+    stem = session.removesuffix(".jsonl")
     try:
         for found in sorted(Path(stem, "subagents").rglob(f"agent-{agent}.jsonl")):
             return str(found)

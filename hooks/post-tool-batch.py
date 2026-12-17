@@ -16,7 +16,7 @@ from says_who.ledger import (
     state_dir,
     turn_path,
     unrecorded,
-    write_reported,
+    write_json,
 )
 from says_who.messages import build_context, mid_turn_line
 from says_who.mode import enforcing
@@ -45,6 +45,8 @@ def run_batch(payload) -> None:
         sys.exit(0)
     lines_by_mark = marked_lines(last_turn_text(transcript))
     prune(directory, time.time())
+    if not lines_by_mark:
+        sys.exit(0)
     path = reported_path(directory, payload)
     reported = read_reported(path)
     sent, _ = read_turn(turn_path(directory, payload))
@@ -58,7 +60,7 @@ def run_batch(payload) -> None:
         if fp not in seen:
             seen.add(fp)
             reported.append(fp)
-    if not write_reported(path, reported):
+    if not write_json(path, reported):
         sys.exit(0)
     emit(
         context(

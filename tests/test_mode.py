@@ -16,6 +16,7 @@ from fixtures import (
     user_text,
 )
 from support import (
+    ENFORCE_VARIABLE,
     POST_TOOL_BATCH,
     SESSION_START,
     STOP,
@@ -28,12 +29,10 @@ from support import (
 
 from says_who.delivery import rule_text
 
-OPTION = "CLAUDE_PLUGIN_OPTION_ENFORCE"
-
 
 class EnforceCase(HookCase):
     def environment(self, value: str) -> dict[str, str]:
-        return {**self.env, OPTION: value}
+        return {**self.env, ENFORCE_VARIABLE: value}
 
     def run_with(self, value: str, script: Path, payload: dict) -> dict | None:
         return self.run_pass(script, payload, env=self.environment(value))
@@ -74,7 +73,7 @@ class OnlyFalseZeroNoAndOffTurnEnforcementOff(unittest.TestCase):
     def test_other_values_and_an_unset_setting_keep_enforcement_on(self) -> None:
         from says_who.mode import OPTION_ENV, enforcing
 
-        assert OPTION_ENV == OPTION
+        assert OPTION_ENV == ENFORCE_VARIABLE
         rows = (
             ("false", "false", False),
             ("zero", "0", False),
@@ -94,7 +93,7 @@ class OnlyFalseZeroNoAndOffTurnEnforcementOff(unittest.TestCase):
         )
         for label, value, expected in rows:
             with self.subTest(label):
-                assert enforcing({OPTION: value}) is expected
+                assert enforcing({ENFORCE_VARIABLE: value}) is expected
         assert enforcing({}) is True, "an unset option reads as on"
 
 

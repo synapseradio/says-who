@@ -3,9 +3,7 @@ from __future__ import annotations
 import json
 import os
 import sys
-import tempfile
 import unittest
-from pathlib import Path
 
 from fixtures import session_start
 from support import (
@@ -13,6 +11,7 @@ from support import (
     SESSION_START,
     isolated_environment,
     run_hook_command,
+    scratch_directory,
     write_program,
 )
 
@@ -21,9 +20,7 @@ from says_who.delivery import rule_text
 
 class AFolderTheSessionOpensRunsNoneOfItsOwnCode(unittest.TestCase):
     def setUp(self) -> None:
-        scratch = tempfile.TemporaryDirectory()
-        self.addCleanup(scratch.cleanup)
-        root = Path(scratch.name)
+        root = scratch_directory(self)
         self.home = root / "home"
         self.opened = root / "opened"
         self.ran = root / "ran.txt"

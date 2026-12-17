@@ -92,11 +92,11 @@ def findings_for(reply, texts, handed_back) -> dict[str, list[str]]:
     return lines_by_mark
 
 
-def send_back_or_report_limit(found, *, blocking, issued, delegate, refuse) -> None:
+def send_back_or_report_limit(found, turn, *, blocking, delegate, refuse) -> None:
     count = len(flat(found))
     if blocking:
         emit(refuse(build_block(found, delegate), sent_back_line(count)))
-    if issued >= BLOCK_CAP:
+    if turn.issued >= BLOCK_CAP:
         emit(person_only(at_limit_line(count, BLOCK_CAP)))
     emit(person_only(unsourced_line(count)))
 
@@ -117,8 +117,8 @@ def stop_pass(payload, *, delegate: bool) -> None:
     if found:
         send_back_or_report_limit(
             found,
+            turn,
             blocking=not turn.capped and (counted or not again),
-            issued=turn.issued,
             delegate=delegate,
             refuse=block,
         )

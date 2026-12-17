@@ -24,7 +24,9 @@ SUBAGENT_STOP = HOOKS / "subagent-stop.py"
 
 HOOK_TIMEOUT = 8
 
-_SCRUBBED = ("CLAUDE_PLUGIN_DATA", "CLAUDE_PLUGIN_OPTION_ENFORCE")
+ENFORCE_VARIABLE = "CLAUDE_PLUGIN_OPTION_ENFORCE"
+
+_SCRUBBED = ("CLAUDE_PLUGIN_DATA", ENFORCE_VARIABLE)
 _SCRUBBED_PREFIXES = ("XDG_", "GIT_")
 
 
@@ -131,22 +133,29 @@ def write_program(path: Path, body: str) -> None:
     path.chmod(path.stat().st_mode | stat.S_IEXEC | stat.S_IXGRP | stat.S_IXOTH)
 
 
+def scratch_directory(case: unittest.TestCase) -> Path:
+    scratch = tempfile.TemporaryDirectory()
+    case.addCleanup(scratch.cleanup)
+    return Path(scratch.name)
+
+
 class HookCase(unittest.TestCase):
     def setUp(self) -> None:
-        scratch = tempfile.TemporaryDirectory()
-        self.addCleanup(scratch.cleanup)
-        self.root = Path(scratch.name)
+        self.root = scratch_directory(self)
         self.env = isolated_environment(self.root / "home", plugin_data=self.root / "data")
 
     def transcript(self, *lines, name="session.jsonl") -> str:
         return write_transcript(self.root / name, *lines)
 
     def run_pass(self, script, payload, *, env=None, cannot_write_files=False) -> dict | None:
-        code, stdout, stderr = run_hook(
-            payload,
-            env=self.env if env is None else env,
-            script=script,
-            cannot_write_files=cannot_write_files,
-        )
+        try:
+            code, stdout, stderr = run_hook(
+                payload,
+                env=self.env if env is None else env,
+                script=script,
+                cannot_write_files=cannot_write_files,
+            )
+        except subprocess.TimeoutExpired:
+            self.fail(f"the hook took longer than {HOOK_TIMEOUT} seconds")
         assert code == 0, f"exit {code}: {stderr}"
         return hook_output(stdout)

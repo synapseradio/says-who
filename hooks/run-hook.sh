@@ -120,21 +120,22 @@ payload_is_accepted() {
     LC_ALL=C
     printf '%s' "${#payload}"
   )"
-  if ((bytes <= LONGEST_JUDGED_BYTES)); then
-    if [[ "${BASH_SOURCE[0]}" == */* ]]; then
-      folder="${BASH_SOURCE[0]%/*}"
-    fi
-    # shellcheck source=hooks/json-object.sh
-    source "${folder}/json-object.sh"
-    json_is_object "$(trim "${payload}")"
+  if ((bytes > LONGEST_JUDGED_BYTES)); then
+    [[ "${payload}" =~ ^[[:space:]]*\{ && "${payload}" =~ \}[[:space:]]*$ ]]
     return
   fi
-  [[ "${payload}" =~ ^[[:space:]]*\{ && "${payload}" =~ \}[[:space:]]*$ ]]
+
+  if [[ "${BASH_SOURCE[0]}" == */* ]]; then
+    folder="${BASH_SOURCE[0]%/*}"
+  fi
+  # shellcheck source=hooks/json-object.sh
+  source "${folder}/json-object.sh"
+  json_is_object "$(trim "${payload}")"
 }
 
 report_not_found() {
   local payload=''
-  local event='' active=false text escaped fragment
+  local event='' text escaped fragment
   local -r event_pattern='"hook_event_name"[[:space:]]*:[[:space:]]*"([A-Za-z]+)"'
   local -r active_pattern='"stop_hook_active"[[:space:]]*:[[:space:]]*true'
 
@@ -142,10 +143,6 @@ report_not_found() {
   if [[ "${payload}" =~ ${event_pattern} ]]; then
     event="${BASH_REMATCH[1]}"
   fi
-  if [[ "${payload}" =~ ${active_pattern} ]]; then
-    active=true
-  fi
-
   case "${event}" in
     PostToolBatch | PreToolUse | Stop | SubagentStop)
       if enforce_is_off && payload_is_accepted "${payload}"; then
@@ -169,7 +166,7 @@ report_not_found() {
         "${escaped}"
       ;;
     Stop | SubagentStop)
-      if [[ "${active}" == true ]]; then
+      if [[ "${payload}" =~ ${active_pattern} ]]; then
         exit 0
       fi
       printf -v fragment '"decision":"block","reason":"%s"' "${escaped}"

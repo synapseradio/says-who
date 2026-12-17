@@ -2,14 +2,19 @@ from __future__ import annotations
 
 import json
 import subprocess
-import tempfile
 import unittest
-from pathlib import Path
 
 from fixtures import SOURCED_REPLY, stop
-from support import STOP, hook_command, isolated_environment, run_hook_command
+from support import (
+    ENFORCE_VARIABLE,
+    STOP,
+    hook_command,
+    isolated_environment,
+    run_hook_command,
+    scratch_directory,
+)
 
-ENFORCE_OFF = {"CLAUDE_PLUGIN_OPTION_ENFORCE": "false"}
+ENFORCE_OFF = {ENFORCE_VARIABLE: "false"}
 LIMIT_BYTES = 250_000
 
 
@@ -20,9 +25,7 @@ def array_of_numbers(characters: int) -> str:
 
 class GuardCase(unittest.TestCase):
     def setUp(self) -> None:
-        scratch = tempfile.TemporaryDirectory()
-        self.addCleanup(scratch.cleanup)
-        root = Path(scratch.name)
+        root = scratch_directory(self)
         self.opened = root / "opened"
         self.opened.mkdir()
         empty = root / "no-python"

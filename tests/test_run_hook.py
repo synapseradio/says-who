@@ -17,11 +17,13 @@ from fixtures import (
     payload_with_every_kind_of_value,
 )
 from support import (
+    ENFORCE_VARIABLE,
     HOOK_TIMEOUT,
     HOOKS,
     hook_output,
     isolated_environment,
     required,
+    scratch_directory,
     write_program,
 )
 
@@ -33,7 +35,6 @@ ALL_EVENTS = (*CONTEXT_EVENTS, "PreToolUse", *STOP_EVENTS)
 ENFORCEMENT_EVENTS = ("PostToolBatch", "PreToolUse", *STOP_EVENTS)
 DELIVERY_EVENTS = ("SessionStart", "SubagentStart")
 
-ENFORCE_VARIABLE = "CLAUDE_PLUGIN_OPTION_ENFORCE"
 OFF_SPELLINGS = ("false", "0", "No", "  OFF  ", "\tFalse\n")
 ON_READINGS = ("", "   ", "on", "true", "1", "maybe", "disabled", "offf")
 
@@ -78,7 +79,6 @@ class World:
         self.work = root / "work"
         for directory in (self.stubs, self.home, self.tmp, self.work):
             directory.mkdir()
-        self.records = records
         self.python_runs = records / "python3-runs.txt"
         self.hook = root / "hook.py"
         self.hook.write_text(HOOK_SCRIPT)
@@ -149,11 +149,7 @@ NOT_FOUND = (
 
 class WorldTestCase(unittest.TestCase):
     def new_world(self, situation: Situation) -> World:
-        root = tempfile.TemporaryDirectory()
-        self.addCleanup(root.cleanup)
-        records = tempfile.TemporaryDirectory()
-        self.addCleanup(records.cleanup)
-        world = World(Path(root.name), Path(records.name))
+        world = World(scratch_directory(self), scratch_directory(self))
         situation(world)
         return world
 
@@ -213,14 +209,10 @@ class GuardReportCase(WorldTestCase):
         return output, text
 
     def assert_form_for(self, result: subprocess.CompletedProcess[str], event: str) -> None:
-        output, text = self.reported_text(result)
         if event in STOP_EVENTS:
-            assert output.get("decision") == "block", f"{event}: a stop must be blocked"
-            assert output["reason"] == text, (
-                f"{event}: the model must be sent what the user is shown"
-            )
-            assert "hookSpecificOutput" not in output
+            self.assert_blocked(result)
             return
+        output, text = self.reported_text(result)
         assert "decision" not in output, f"{event}: only a stop event is answered with a decision"
         specific = output["hookSpecificOutput"]
         assert specific["hookEventName"] == event
