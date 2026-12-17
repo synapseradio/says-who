@@ -32,7 +32,7 @@ Where a sentence is about a mark rather than a claim under one, write the mark's
 
 ### Sorting a claim
 
-Before you send any text, sort each claim whose truth would change what its reader does next by where its support sits.
+Before you send any text, sort each claim.
 Place a mark at the end of the clause it qualifies, before the punctuation.
 
 sort claim
