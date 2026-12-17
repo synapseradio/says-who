@@ -1,20 +1,5 @@
 # shellcheck shell=bash
-#
-# Judge whether a string is one valid JSON object, on bash builtins alone.
 
-#######################################
-# Return 0 where the string is one valid JSON object.
-#
-# One regular expression checks every token and which token may follow which.
-# What it cannot see is nesting: which bracket closes which, and whether a
-# comma sits in an array or an object. For that the text is cut down to its
-# brackets, commas and colons, then walked in short windows, since bash 3.2
-# copies or rescans the whole string on each expansion.
-# Arguments:
-#   The string, already trimmed.
-# Returns:
-#   0 where the string is a JSON object, else 1.
-#######################################
 json_is_object() {
   local LC_ALL=C
   local text="$1"
@@ -30,13 +15,10 @@ json_is_object() {
   local -r closers="(${space}[]}])*"
   local -r items="^((${key})?${openers}${value}${closers}${space},${space})+\$"
 
-  # The added comma lets one repeated group cover the last item too.
   if [[ "${text}" != '{'*'}' || ! "${text}," =~ ${items} ]]; then
     return 1
   fi
 
-  # Split at the quotes and keep the parts outside strings. A part that ends in
-  # an odd number of backslashes ends at an escaped quote.
   local -a parts outside
   local part tail place=outside count=0
   IFS='"' read -r -d '' -a parts <<<"${text}" || true
@@ -56,8 +38,6 @@ json_is_object() {
     esac
   done
 
-  # Split at whitespace and at each character a number, true, false or null
-  # holds, then join on nothing, which leaves only brackets, commas and colons.
   local -r fillers=$' \t\n\v\f''+-.0123456789Eaeflnrstu'
   local IFS=' '
   text="${outside[*]}"
@@ -65,8 +45,6 @@ json_is_object() {
   IFS=''
   text="${parts[*]}"
 
-  # `expected` holds the closers still owed, innermost first. `deeper` holds
-  # the rest of them in blocks, so a deep nest is not copied at each bracket.
   local -a deeper
   local window run held='' expected='' blocks=0
   while IFS= read -r -n 128 window; do
@@ -76,7 +54,6 @@ json_is_object() {
       window="${window%,}"
       held=','
     fi
-    # A comma before a colon separates members, so it becomes a semicolon.
     window="${window//,:/;}"
     window="${window//:/}"
     window="${window//\[\]/}"
