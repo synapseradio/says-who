@@ -4,8 +4,6 @@ set -euo pipefail
 
 readonly APPLE_PYTHON3="${SAYS_WHO_APPLE_PYTHON3:-/usr/bin/python3}"
 
-readonly LONGEST_JUDGED_BYTES=250000
-
 REASON=''
 
 err() {
@@ -68,69 +66,14 @@ json_escape() {
   printf '%s' "${text}"
 }
 
-strip_ascii_whitespace() {
-  local LC_ALL=C
-  local text="$1" size=1
-
-  while ((size < ${#text})) && [[ "${text:0:size}" != *[![:space:]]* ]]; do
-    size=$((size * 2))
-  done
-  while ((size > 0)); do
-    if ((size <= ${#text})) && [[ "${text:0:size}" != *[![:space:]]* ]]; then
-      text="${text:size}"
-    fi
-    size=$((size / 2))
-  done
-
-  size=1
-  while ((size < ${#text})) && [[ "${text:${#text}-size}" != *[![:space:]]* ]]; do
-    size=$((size * 2))
-  done
-  while ((size > 0)); do
-    if ((size <= ${#text})) && [[ "${text:${#text}-size}" != *[![:space:]]* ]]; then
-      text="${text:0:${#text}-size}"
-    fi
-    size=$((size / 2))
-  done
-
-  printf '%s' "${text}"
-}
-
-trim() {
-  local text
-  text="$(strip_ascii_whitespace "$1")"
-  text="${text#"${text%%[![:space:]]*}"}"
-  text="${text%"${text##*[![:space:]]}"}"
-  printf '%s' "${text}"
-}
-
 enforce_is_off() {
-  local value
-  value="$(trim "${CLAUDE_PLUGIN_OPTION_ENFORCE:-}")"
+  local value="${CLAUDE_PLUGIN_OPTION_ENFORCE:-}"
+  value="${value#"${value%%[![:space:]]*}"}"
+  value="${value%"${value##*[![:space:]]}"}"
   case "${value}" in
     [Ff][Aa][Ll][Ss][Ee] | 0 | [Nn][Oo] | [Oo][Ff][Ff]) return 0 ;;
     *) return 1 ;;
   esac
-}
-
-payload_is_accepted() {
-  local payload="$1" folder=. bytes
-
-  bytes="$(
-    LC_ALL=C
-    printf '%s' "${#payload}"
-  )"
-  if ((bytes > LONGEST_JUDGED_BYTES)); then
-    [[ "${payload}" =~ ^[[:space:]]*\{ && "${payload}" =~ \}[[:space:]]*$ ]]
-    return
-  fi
-
-  if [[ "${BASH_SOURCE[0]}" == */* ]]; then
-    folder="${BASH_SOURCE[0]%/*}"
-  fi
-  # shellcheck source=hooks/json-object.sh
-  source "${folder}/json-object.sh"
-  json_is_object "$(trim "${payload}")"
 }
 
 report_not_found() {
@@ -145,7 +88,7 @@ report_not_found() {
   fi
   case "${event}" in
     PostToolBatch | PreToolUse | Stop | SubagentStop)
-      if enforce_is_off && payload_is_accepted "${payload}"; then
+      if enforce_is_off; then
         exit 0
       fi
       ;;
