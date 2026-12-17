@@ -20,7 +20,7 @@ So one set of hooks sends Claude the rule text, its instructions on marks, when 
 | `enforce` setting | `.claude-plugin/plugin.json`, `says_who/mode.py` | Turns the enforcement hooks on, the default, or off | [The enforce setting, in CONFIGURATION.md](CONFIGURATION.md#the-enforce-setting) |
 | Records | `says_who/passes.py`, `says_who/ledger.py`, `says_who/scan.py` | Keep the turn's block count, the lines already sent, and the turn's position in the transcript | [What the hooks read from their records](#what-the-hooks-read-from-their-records) |
 | Messages | `says_who/templates.py`, `says_who/messages.py`, `says_who/output.py` | Build the text a hook sends Claude and the line it prints for the person | [The messages](#the-messages) |
-| Guard | `hooks/run-hook.sh`, `hooks/json-object.sh` | Runs each hook, or answers for it when it finds no usable `python3` on `PATH` | [The guard](#the-guard) |
+| Launcher | `hooks/run-hook.sh` | Runs each hook, or prints a notice when it finds no usable `python3` on `PATH` | [Install, in README.md](README.md#install) |
 
 ## Which file holds what
 
@@ -194,32 +194,3 @@ Follow two rules when you write a string:
 
 - **Name no tool.** Claude's tools differ between machines, so name the act.
 - **Give the person a line whenever a hook sends Claude a finding.** Put that line in `systemMessage`, and Claude's text in `reason`, `permissionDecisionReason` or `additionalContext`.
-
-## The guard
-
-Claude Code runs every hook through `hooks/run-hook.sh`, as `hooks/hooks.json` sets out:
-
-```sh
-/bin/bash -p "${CLAUDE_PLUGIN_ROOT}/hooks/run-hook.sh" "${CLAUDE_PLUGIN_ROOT}/hooks/<event-file>.py"
-```
-
-A session's folder can hold files someone else wrote, so the guard keeps code in that folder from running as part of a hook:
-
-- **`/bin/bash -p`.** The shell is named by its full path, and ignores `BASH_ENV` and shell functions in the environment.
-- **`PATH`.** The guard drops every entry that is not an absolute path.
-- **`python3 -I -S -B`.** Python ignores its environment variables, leaves the script's folder and site packages off the import path, and writes no bytecode (<https://docs.python.org/3/using/cmdline.html>).
-
-The guard uses a `python3` that reports 3.9 or later. On macOS it runs `/usr/bin/python3` only after it checks for Apple's Command Line Tools, because without them that file opens an install dialog.
-
-When the guard finds no usable `python3`, it answers the event itself and exits 0, so that Claude Code reads its JSON:
-
-| Event | `enforce` on | `enforce` off |
-| --- | --- | --- |
-| SessionStart, SubagentStart | prints a notice that the checks are off, and why | prints the same notice |
-| PostToolBatch | prints the notice | prints nothing |
-| PreToolUse on `SubagentHandback` | prints the notice and lets the call through | prints nothing |
-| Stop, SubagentStop | blocks once with the notice, then prints nothing while `stop_hook_active` is set | prints nothing |
-
-With `enforce` off, the guard stays silent only when it reads one valid JSON object. For any other input, it answers as it does with `enforce` on. It loads `hooks/json-object.sh` for that check alone. Above 250,000 bytes it checks only that the input opens with `{` and closes with `}`, because a full check would take too long.
-
-[CONTRIBUTING.md](CONTRIBUTING.md) gives the commands that test all of this.

@@ -35,7 +35,7 @@ To run one test file, add `-p '<file>'` after `-s tests`. The tests need only Py
 
 When you write a test, take sample sentences and hook inputs from `tests/fixtures.py`, and copy nothing from a real session.
 
-The plugin's own hooks never call mise, uv or lefthook, so you need none of this tooling to use the plugin. [DESIGN.md, "The guard"](DESIGN.md#the-guard) gives the Python they run on.
+The plugin's own hooks never call mise, uv or lefthook, so you need none of this tooling to use the plugin. [The README](README.md#install) gives the Python they run on.
 
 ## Check an installed copy by hand
 
