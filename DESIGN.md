@@ -113,7 +113,7 @@ Three details settle the edge cases:
 
 ## What an enforcement hook does
 
-Each enforcement hook scans what Claude wrote in one turn. A turn starts when a person, the main session or another subagent sends a message. Tool results, hook feedback and loaded skill text are part of the turn they arrive in.
+Each enforcement hook scans what Claude wrote in one turn. A turn starts when a person, the main session or another subagent sends a message, or when Claude Code reports on a background task. Tool results, hook feedback and loaded skill text are part of the turn they arrive in.
 
 ```mermaid
 flowchart TD

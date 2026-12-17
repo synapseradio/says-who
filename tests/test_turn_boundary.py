@@ -65,6 +65,12 @@ class AMessageStartsANewTurn(HookCase):
             ("subagent, human message", "human-agent", "human", True),
             ("subagent, coordinator message", "coordinator-agent", "coordinator", True),
             ("subagent, peer message", "peer-agent", "peer", True),
+            (
+                "subagent, background task notification",
+                "notification-agent",
+                "task-notification",
+                True,
+            ),
         )
         for number, (label, agent_id, sender, injected) in enumerate(rows):
             with self.subTest(label):

@@ -22,7 +22,7 @@ NOT_A_LINE_END = re.compile(r"[^\n]")
 
 LEADING_MARKERS = re.compile(r"^(?:[-*+]\s+)+")
 
-MESSAGE_SENDERS = ("human", "coordinator", "peer")
+MESSAGE_SENDERS = ("human", "coordinator", "peer", "task-notification")
 
 
 def claim_text(line) -> str:
