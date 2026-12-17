@@ -7,7 +7,6 @@ import unittest
 
 from fixtures import session_start
 from support import (
-    HOOK_TIMEOUT,
     isolated_environment,
     run_wired_command,
     scratch_directory,
@@ -53,17 +52,13 @@ class AFolderTheSessionOpensRunsNoneOfItsOwnCode(unittest.TestCase):
         for label, planted in cases:
             with self.subTest(label):
                 self.ran.unlink(missing_ok=True)
-                environment = {
-                    **isolated_environment(self.root, path=system),
-                    **planted,
-                }
+                environment = isolated_environment(self.root, path=system, named=planted)
 
                 result = run_wired_command(
                     "SessionStart",
                     json.dumps(session_start()),
                     env=environment,
                     cwd=self.opened,
-                    timeout=HOOK_TIMEOUT,
                 )
 
                 ran = self.ran.read_text() if self.ran.exists() else ""

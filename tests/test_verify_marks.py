@@ -173,8 +173,8 @@ class AHandbackReportIsCheckedBeforeItIsDelivered(MarkCase):
 
 
 class ABatchShowsEachMarkedLineOnceAndNeverBlocks(MarkCase):
-    def batch(self, transcript, session_id="session-one", **extra) -> dict | None:
-        payload = post_tool_batch(session_id=session_id, transcript_path=transcript, **extra)
+    def batch(self, transcript, **extra) -> dict | None:
+        payload = post_tool_batch(transcript_path=transcript, **extra)
         result = self.fire(payload)
         assert "decision" not in (result or {}), "a batch pass never blocks the loop"
         return result
@@ -246,7 +246,7 @@ class ABatchShowsEachMarkedLineOnceAndNeverBlocks(MarkCase):
                 )
                 result = self.batch(
                     transcript,
-                    session_id,
+                    session_id=session_id,
                     tool_calls=[tool_call(name) for name in names],
                 )
                 if notices:

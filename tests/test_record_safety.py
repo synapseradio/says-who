@@ -22,11 +22,6 @@ def denied(result) -> bool:
 
 
 class WhereRecordsCannotBeWrittenTheHooksFallBackToTheirLeastDisruptiveAnswer(HookCase):
-    def assert_person_line_alone(self, result, line) -> None:
-        assert result == {"systemMessage": line}, (
-            f"expected the person line {line!r} alone: {result}"
-        )
-
     def test_a_stop_blocks_once_and_a_handback_is_let_through(self) -> None:
         transcript = self.transcript(user_text(USER_REQUEST), assistant_text(UNSOURCED_CLAIM))
 
@@ -55,16 +50,16 @@ class WhereRecordsCannotBeWrittenTheHooksFallBackToTheirLeastDisruptiveAnswer(Ho
 
 
 class ASubagentStartBeginsItsTurnOver(HookCase):
-    def denials(self, count: int) -> list[bool]:
-        return [denied(self.fire(subagent_handback(UNSOURCED_CLAIM))) for _ in range(count)]
+    def denials(self) -> list[bool]:
+        return [denied(self.fire(subagent_handback(UNSOURCED_CLAIM))) for _ in range(3)]
 
     def test_a_subagent_start_lets_the_same_agent_be_denied_twice_again(self) -> None:
-        assert self.denials(3) == [True, True, False], "the turn did not reach its limit"
+        assert self.denials() == [True, True, False], "the turn did not reach its limit"
 
         started = self.fire(subagent_start())
 
         assert started is not None, "the rule text was not delivered"
-        assert self.denials(3) == [True, True, False], "the count did not start over"
+        assert self.denials() == [True, True, False], "the count did not start over"
 
 
 if __name__ == "__main__":

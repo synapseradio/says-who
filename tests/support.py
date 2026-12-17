@@ -52,7 +52,7 @@ def _limit_file_size() -> None:
 
 def wired_hook(
     event: str, tool_name: str | None = None, plugin_root: Path = PLUGIN_ROOT
-) -> tuple[str, int]:
+) -> str:
     wiring = json.loads((plugin_root / "hooks" / "hooks.json").read_text())["hooks"]
     found = [
         hook
@@ -63,7 +63,7 @@ def wired_hook(
     if len(found) != 1:
         message = f"hooks.json wires {len(found)} hooks to {event} for tool {tool_name!r}"
         raise LookupError(message)
-    return found[0]["command"], found[0]["timeout"]
+    return found[0]["command"]
 
 
 def run_wired_command(
@@ -72,9 +72,8 @@ def run_wired_command(
     *,
     env: dict[str, str],
     cwd: Path,
-    timeout: float | None = None,
 ) -> subprocess.CompletedProcess[str]:
-    command, hook_limit = wired_hook(event)
+    command = wired_hook(event)
     return subprocess.run(
         ["/bin/sh", "-c", command],
         input=stdin,
@@ -83,7 +82,7 @@ def run_wired_command(
         check=False,
         env={**env, "CLAUDE_PLUGIN_ROOT": str(PLUGIN_ROOT)},
         cwd=cwd,
-        timeout=hook_limit if timeout is None else timeout,
+        timeout=HOOK_TIMEOUT,
     )
 
 
@@ -118,10 +117,13 @@ class HookCase(unittest.TestCase):
     def transcript(self, *lines, name="session.jsonl") -> str:
         return write_transcript(self.root / name, *lines)
 
-    def enforce_set_to(self, value: str | None) -> dict[str, str]:
-        if value is None:
-            return self.env
+    def enforce_set_to(self, value: str) -> dict[str, str]:
         return {**self.env, ENFORCE_VARIABLE: value}
+
+    def assert_person_line_alone(self, result, line) -> None:
+        assert result == {"systemMessage": line}, (
+            f"expected the person line {line!r} alone: {result}"
+        )
 
     def fire(
         self,
@@ -131,7 +133,7 @@ class HookCase(unittest.TestCase):
         plugin_root: Path = PLUGIN_ROOT,
         cannot_write_files: bool = False,
     ) -> dict | None:
-        command, _ = wired_hook(payload["hook_event_name"], payload.get("tool_name"), plugin_root)
+        command = wired_hook(payload["hook_event_name"], payload.get("tool_name"), plugin_root)
         script = plugin_root / PLUGIN_FILE_IN_COMMAND.findall(command)[-1]
         try:
             completed = subprocess.run(

@@ -43,7 +43,7 @@ class AMainSessionReplyStillMarkedAfterTwoBlocks(HookCase):
             assert blocked["decision"] == "block"
 
         at_limit = self.fire(stop(UNSOURCED_CLAIM, stop_hook_active=True))
-        assert at_limit == {"systemMessage": at_limit_line(1, BLOCK_CAP)}, at_limit
+        self.assert_person_line_alone(at_limit, at_limit_line(1, BLOCK_CAP))
 
         next_turn = required(self.fire(stop(UNSOURCED_CLAIM, stop_hook_active=False)))
         assert next_turn["decision"] == "block", "the next turn started with the limit spent"
@@ -62,7 +62,7 @@ class ASubagentReportDeniedTwice(HookCase):
         self.assert_denied(self.handback())
 
         third = self.handback()
-        assert third == {"systemMessage": at_limit_line(1, BLOCK_CAP)}, third
+        self.assert_person_line_alone(third, at_limit_line(1, BLOCK_CAP))
 
         assert self.fire(subagent_stop(DONE_REPLY)) is None
 
@@ -73,7 +73,7 @@ class ASubagentReportDeniedTwice(HookCase):
 
         next_handback = self.handback()
 
-        assert next_handback == {"systemMessage": at_limit_line(1, BLOCK_CAP)}, next_handback
+        self.assert_person_line_alone(next_handback, at_limit_line(1, BLOCK_CAP))
 
 
 if __name__ == "__main__":

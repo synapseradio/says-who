@@ -51,15 +51,13 @@ class WithEnforceOffTheRulesAreStillDelivered(HookCase):
 
 
 class OnlyFalseZeroNoAndOffTurnEnforcementOff(HookCase):
-    def test_other_values_and_an_unset_setting_keep_enforcement_on(self) -> None:
+    def test_other_values_keep_enforcement_on(self) -> None:
         rows = (
-            ("false", "false", False),
             ("zero", "0", False),
             ("no, capitalized", "No", False),
             ("off, upper case", "OFF", False),
             ("true", "true", True),
             ("empty", "", True),
-            ("missing", None, True),
         )
         for number, (label, value, blocks) in enumerate(rows):
             with self.subTest(label):

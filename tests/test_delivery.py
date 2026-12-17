@@ -1,6 +1,5 @@
 import json
 import shutil
-import tempfile
 import unittest
 from pathlib import Path
 
@@ -26,23 +25,16 @@ def plugin_shipping(root: Path, rule: str) -> None:
 
 
 class TheHookDeliversTheShippedRuleOnEveryStart(HookCase):
-    shipped: Path
-
-    @classmethod
-    def setUpClass(cls) -> None:
-        shipping = tempfile.TemporaryDirectory()
-        cls.addClassCleanup(shipping.cleanup)
-        cls.shipped = Path(shipping.name) / "plugin"
-        plugin_shipping(cls.shipped, FIXTURE_RULE)
-
     def test_each_start_delivers_the_rule_body_into_the_models_context_only(self) -> None:
+        shipped = self.root / "plugin"
+        plugin_shipping(shipped, FIXTURE_RULE)
         starts = (
             ("a session start", session_start()),
             ("a subagent start", subagent_start()),
         )
         for label, payload in starts:
             with self.subTest(start=label):
-                output = required(self.fire(payload, plugin_root=self.shipped))
+                output = required(self.fire(payload, plugin_root=shipped))
                 specific = output["hookSpecificOutput"]
                 assert specific["hookEventName"] == payload["hook_event_name"]
                 assert specific["additionalContext"] == BELOW_DIVIDER, (
