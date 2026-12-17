@@ -33,9 +33,9 @@ from support import (
     SUBAGENT_HANDBACK,
     SUBAGENT_START,
     SUBAGENT_STOP,
+    HookCase,
     required,
 )
-from test_verify_marks import HookCase
 
 from says_who.delivery import rule_text
 
@@ -48,7 +48,7 @@ class EnforceCase(HookCase):
         return {**self.env, OPTION: value}
 
     def run_with(self, value: str, script: Path, payload: dict) -> dict | None:
-        return self.run_pass(payload, script, env=self.environment(value))
+        return self.run_pass(script, payload, env=self.environment(value))
 
 
 class WithEnforceOffNoEnforcementHookActs(EnforceCase):

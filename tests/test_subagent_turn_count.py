@@ -12,9 +12,7 @@ starts its count over at each pass that follows no block.
 
 from __future__ import annotations
 
-import tempfile
 import unittest
-from pathlib import Path
 
 from fixtures import (
     SOURCED_REPLY,
@@ -27,27 +25,14 @@ from support import (
     STOP,
     SUBAGENT_HANDBACK,
     SUBAGENT_STOP,
-    hook_output,
-    isolated_environment,
-    run_hook,
+    HookCase,
 )
 
 from says_who.messages import at_limit_line
 from says_who.passes import BLOCK_CAP
 
 
-class TurnCase(unittest.TestCase):
-    def setUp(self) -> None:
-        scratch = tempfile.TemporaryDirectory()
-        self.addCleanup(scratch.cleanup)
-        root = Path(scratch.name)
-        self.env = isolated_environment(root / "home", plugin_data=root / "data")
-
-    def run_pass(self, script, payload) -> dict | None:
-        code, stdout, stderr = run_hook(payload, env=self.env, script=script)
-        assert code == 0, f"exit {code}: {stderr}"
-        return hook_output(stdout)
-
+class TurnCase(HookCase):
     def handback(self, message=UNSOURCED_CLAIM) -> dict | None:
         return self.run_pass(SUBAGENT_HANDBACK, subagent_handback(message))
 

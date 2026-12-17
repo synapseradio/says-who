@@ -1,13 +1,11 @@
 """Reading a transcript and finding the marked lines in it."""
 
-import contextlib
-import hashlib
 import json
 import os
 import re
 from pathlib import Path
 
-from .ledger import prepare, state_dir
+from .ledger import fingerprint, prepare, read_json, state_dir, write_json
 from .marks import MARK_NAMES, MARKS
 
 SCAN_STATE_SUFFIX = ".scan-offset.json"
@@ -89,24 +87,13 @@ def is_real_user_entry(entry) -> bool:
 def _turn_state_path(directory, transcript_path) -> Path:
     """Where this transcript's turn-boundary offset lives, one file per file scanned."""
     resolved = str(Path(transcript_path).resolve())
-    digest = hashlib.sha256(resolved.encode("utf-8")).hexdigest()
-    return directory / f"{digest}{SCAN_STATE_SUFFIX}"
+    return directory / f"{fingerprint(resolved)}{SCAN_STATE_SUFFIX}"
 
 
 def _load_turn_start(path) -> int:
-    try:
-        data = json.loads(path.read_text())
-    except (OSError, ValueError, RecursionError):
-        return 0
+    data = read_json(path)
     offset = data.get("turn_start_offset") if isinstance(data, dict) else None
     return offset if isinstance(offset, int) and offset >= 0 else 0
-
-
-def _save_turn_start(path, offset) -> None:
-    # A state directory that cannot be written costs a rescan, never a
-    # verification pass, so the failure is swallowed on purpose.
-    with contextlib.suppress(OSError):
-        path.write_text(json.dumps({"turn_start_offset": offset}))
 
 
 def last_turn_text(transcript_path) -> list[str]:
@@ -134,7 +121,7 @@ def last_turn_entries(transcript_path) -> list[dict]:
 
     directory = state_dir()
     state_path = _turn_state_path(directory, transcript_path) if prepare(directory) else None
-    start = _load_turn_start(state_path) if state_path else 0
+    start = _load_turn_start(state_path)
     if start > size:
         start = 0  # the file shrank or was replaced; the old boundary is stale
 
@@ -164,7 +151,8 @@ def last_turn_entries(transcript_path) -> list[dict]:
         return []
 
     if state_path is not None and boundary != start:
-        _save_turn_start(state_path, boundary)
+        # A failed write costs the next pass a rescan, so its result goes unread.
+        write_json(state_path, {"turn_start_offset": boundary})
     return turn
 
 

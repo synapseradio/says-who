@@ -5,9 +5,7 @@ uv run --no-project --python 3.14 python -m unittest discover -s tests -p test_l
 
 from __future__ import annotations
 
-import tempfile
 import unittest
-from pathlib import Path
 
 from fixtures import (
     INTRO_LINE,
@@ -17,13 +15,7 @@ from fixtures import (
     numbered_claim,
     stop,
 )
-from support import (
-    STOP,
-    hook_output,
-    isolated_environment,
-    required,
-    run_hook,
-)
+from support import STOP, HookCase, required
 
 from says_who.messages import at_limit_line
 from says_who.passes import BLOCK_CAP
@@ -33,27 +25,15 @@ from says_who.passes import BLOCK_CAP
 HARNESS_CONTINUATION_LIMIT = 8
 
 
-class HookCase(unittest.TestCase):
-    def setUp(self) -> None:
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        root = Path(self._tmp.name)
-        self.env = isolated_environment(root / "home", plugin_data=root / "data")
-
+class ALaterPassAfterABlock(HookCase):
     def stop(self, message, *, again, key="session-one") -> dict | None:
-        code, stdout, stderr = run_hook(
-            stop(message, stop_hook_active=again, session_id=key), env=self.env, script=STOP
-        )
-        assert code == 0, f"{stdout}{stderr}"
-        return hook_output(stdout)
+        return self.run_pass(STOP, stop(message, stop_hook_active=again, session_id=key))
 
     def assert_blocks_on(self, result, line) -> None:
         assert result is not None, "a finding the model was never sent went unreported"
         assert result.get("decision") == "block", "the finding never reached the model"
         assert f"- {line}" in result["reason"]
 
-
-class ALaterPassAfterABlock(HookCase):
     def test_a_line_still_marked_after_a_block_is_sent_back_again_wherever_it_sits(self) -> None:
         for name, redone in (
             ("opening", UNSOURCED_CLAIM),

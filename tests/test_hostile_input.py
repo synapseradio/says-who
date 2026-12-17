@@ -10,9 +10,7 @@ Stop hook's script in a child process, as the harness does.
 from __future__ import annotations
 
 import subprocess
-import tempfile
 import unittest
-from pathlib import Path
 
 from fixtures import (
     DONE_REPLY,
@@ -22,20 +20,13 @@ from fixtures import (
     claim_under,
     stop,
     user_text,
-    write_transcript,
 )
-from support import HOOK_TIMEOUT, STOP, hook_output, isolated_environment, required, run_hook
+from support import HOOK_TIMEOUT, STOP, HookCase, hook_output, required, run_hook
 
 LONE_SURROGATE = "\ud800"
 
 
-class HostileCase(unittest.TestCase):
-    def setUp(self) -> None:
-        scratch = tempfile.TemporaryDirectory()
-        self.addCleanup(scratch.cleanup)
-        self.root = Path(scratch.name)
-        self.env = isolated_environment(self.root / "home", plugin_data=self.root / "data")
-
+class HostileCase(HookCase):
     def run_stop(self, payload) -> tuple[int, str, dict | None]:
         """The Stop hook's exit code, its stderr and its output, failing the test where it outlasts HOOK_TIMEOUT."""
         try:
@@ -81,7 +72,7 @@ class AnUnreadableTranscriptLineDoesNotStopTheCheck(HostileCase):
         )
         for index, (label, lines, claim) in enumerate(rows):
             with self.subTest(label):
-                transcript = write_transcript(self.root / f"session-{index}.jsonl", *lines)
+                transcript = self.transcript(*lines, name=f"session-{index}.jsonl")
 
                 code, stderr, result = self.run_stop(stop(DONE_REPLY, transcript_path=transcript))
 

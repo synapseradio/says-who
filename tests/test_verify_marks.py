@@ -12,9 +12,7 @@ line once per session.
 
 from __future__ import annotations
 
-import tempfile
 import unittest
-from pathlib import Path
 
 from fixtures import (
     CHECKED_REPLY,
@@ -51,10 +49,8 @@ from support import (
     STOP,
     SUBAGENT_HANDBACK,
     SUBAGENT_STOP,
-    hook_output,
-    isolated_environment,
+    HookCase,
     required,
-    run_hook,
 )
 
 from says_who.ledger import fingerprint, state_path, write_turn
@@ -62,25 +58,11 @@ from says_who.messages import at_limit_line, mid_turn_line, sent_back_line
 from says_who.passes import BLOCK_CAP
 
 
-class HookCase(unittest.TestCase):
-    def setUp(self) -> None:
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.root = Path(self._tmp.name)
-        self.env = isolated_environment(self.root / "home", plugin_data=self.root / "data")
-
-    def transcript(self, *lines, name="session.jsonl") -> str:
-        return write_transcript(self.root / name, *lines)
-
-    def run_pass(self, payload, script, *, env=None) -> dict | None:
-        code, out, err = run_hook(payload, env=self.env if env is None else env, script=script)
-        assert code == 0, err
-        return hook_output(out)
-
+class MarkCase(HookCase):
     def stop(self, message, *, delegate=False, **extra) -> dict | None:
         if delegate:
-            return self.run_pass(subagent_stop(message, **extra), SUBAGENT_STOP)
-        return self.run_pass(stop(message, **extra), STOP)
+            return self.run_pass(SUBAGENT_STOP, subagent_stop(message, **extra))
+        return self.run_pass(STOP, stop(message, **extra))
 
     def assert_person_sees(self, result, expected, *marked_lines) -> None:
         """The person line equals `expected`, is one line, and quotes none of the marked lines."""
@@ -91,7 +73,7 @@ class HookCase(unittest.TestCase):
             assert marked not in line, "the person line repeats a marked line"
 
 
-class AReplyEndingOnAMarkIsSentBack(HookCase):
+class AReplyEndingOnAMarkIsSentBack(MarkCase):
     def test_each_mark_blocks_the_stop_and_lists_its_line(self) -> None:
         for token in MARKS:
             with self.subTest(mark=token):
@@ -125,7 +107,7 @@ class AReplyEndingOnAMarkIsSentBack(HookCase):
         assert STALE_CLAIM not in result["reason"]
 
 
-class AMarkThatIsCodeOrTalkAboutAMarkDoesNotBlock(HookCase):
+class AMarkThatIsCodeOrTalkAboutAMarkDoesNotBlock(MarkCase):
     """A mark in code formatting, or beside its own name, is no claim.
 
     README.md, "Good to know", says the hooks skip a mark in backticks or after
@@ -204,7 +186,7 @@ class AMarkThatIsCodeOrTalkAboutAMarkDoesNotBlock(HookCase):
                     assert result is None, "a mark that is no claim drew output"
 
 
-class ADelegateReportIsSentBackLikeAReply(HookCase):
+class ADelegateReportIsSentBackLikeAReply(MarkCase):
     def test_a_mark_in_the_report_blocks_it_and_lists_its_line(self) -> None:
         result = required(self.stop(COUNT_CLAIM, delegate=True))
         assert result["decision"] == "block"
@@ -230,9 +212,9 @@ class ADelegateReportIsSentBackLikeAReply(HookCase):
         assert result is None, "a delegate was handed a mark the orchestrator wrote"
 
 
-class AHandbackReportIsCheckedBeforeItIsDelivered(HookCase):
+class AHandbackReportIsCheckedBeforeItIsDelivered(MarkCase):
     def handback(self, message, *, key="agent-one") -> dict | None:
-        return self.run_pass(subagent_handback(message, agent_id=key), SUBAGENT_HANDBACK)
+        return self.run_pass(SUBAGENT_HANDBACK, subagent_handback(message, agent_id=key))
 
     def test_a_report_carrying_an_unsourced_mark_is_denied_with_that_line(self) -> None:
         result = required(self.handback(f"Findings:\n{UNSOURCED_CLAIM}"))
@@ -251,10 +233,10 @@ class AHandbackReportIsCheckedBeforeItIsDelivered(HookCase):
         self.assert_person_sees(result, at_limit_line(1, BLOCK_CAP), UNSOURCED_CLAIM)
 
 
-class ABatchShowsEachMarkedLineOnceAndNeverBlocks(HookCase):
+class ABatchShowsEachMarkedLineOnceAndNeverBlocks(MarkCase):
     def batch(self, transcript, session_id="session-one", **extra) -> dict | None:
         payload = post_tool_batch(session_id=session_id, transcript_path=transcript, **extra)
-        result = self.run_pass(payload, POST_TOOL_BATCH)
+        result = self.run_pass(POST_TOOL_BATCH, payload)
         assert "decision" not in (result or {}), "a batch pass never blocks the loop"
         return result
 
@@ -339,12 +321,12 @@ class ABatchShowsEachMarkedLineOnceAndNeverBlocks(HookCase):
         )
 
 
-class AStopChecksOnlyTheMarksNotYetHandedBack(HookCase):
+class AStopChecksOnlyTheMarksNotYetHandedBack(MarkCase):
     OPENING = (user_text(USER_REQUEST), assistant_text(UNSOURCED_CLAIM), tool_use())
 
     def hand_back_the_opening(self) -> None:
         batched = self.run_pass(
-            post_tool_batch(transcript_path=self.transcript(*self.OPENING)), POST_TOOL_BATCH
+            POST_TOOL_BATCH, post_tool_batch(transcript_path=self.transcript(*self.OPENING))
         )
         assert UNSOURCED_CLAIM in required(batched)["hookSpecificOutput"]["additionalContext"]
 

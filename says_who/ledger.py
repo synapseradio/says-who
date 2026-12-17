@@ -13,9 +13,9 @@ STALE_SECONDS = 24 * 60 * 60
 DIR_MODE = 0o700
 
 
-def fingerprint(line) -> str:
-    """An identity for a line, carrying none of its text."""
-    return hashlib.sha256(line.encode("utf-8", errors="surrogatepass")).hexdigest()
+def fingerprint(text) -> str:
+    """An identity for a text, carrying none of it."""
+    return hashlib.sha256(text.encode("utf-8", errors="surrogatepass")).hexdigest()
 
 
 def state_dir() -> Path | None:
@@ -46,6 +46,16 @@ def state_key(payload) -> str:
     return payload.get("agent_id") or payload.get("session_id") or "session"
 
 
+def reported_path(directory, payload) -> Path | None:
+    """The record of the lines a PostToolBatch pass has reported to this payload's agent."""
+    return state_path(directory, state_key(payload))
+
+
+def turn_path(directory, payload) -> Path | None:
+    """The record of what the open turn of this payload's agent has sent back."""
+    return state_path(directory, f"{state_key(payload)}-stop-sent")
+
+
 def prepare(directory) -> bool:
     """Make the directory, reporting whether there is one to write in."""
     if directory is None:
@@ -66,7 +76,7 @@ def prune(directory, now) -> None:
             continue
 
 
-def _read_json(path) -> object:
+def read_json(path) -> object:
     """The value stored at `path`, or None where it is missing or unreadable."""
     if path is None:
         return None
@@ -76,7 +86,7 @@ def _read_json(path) -> object:
         return None
 
 
-def _write_json(path, value) -> bool:
+def write_json(path, value) -> bool:
     """Store `value` at `path`, reporting whether it was written."""
     try:
         path.write_text(json.dumps(value))
@@ -96,18 +106,18 @@ def unrecorded(groups, seen) -> dict[str, list[str]]:
 
 
 def read_reported(path) -> list:
-    reported = _read_json(path)
+    reported = read_json(path)
     return reported if isinstance(reported, list) else []
 
 
 def write_reported(path, reported) -> bool:
     """Store the reported lines' fingerprints, reporting whether they were written."""
-    return _write_json(path, reported)
+    return write_json(path, reported)
 
 
 def read_turn(path) -> tuple[list, int]:
     """The lines a turn has sent the model and the blocks it has drawn, as (list, int)."""
-    record = _read_json(path)
+    record = read_json(path)
     if not isinstance(record, dict):
         return [], 0
     sent, blocks = record.get("sent"), record.get("blocks")
@@ -119,7 +129,7 @@ def read_turn(path) -> tuple[list, int]:
 
 def write_turn(path, sent, blocks) -> bool:
     """Store a turn's record, reporting whether it was written."""
-    return _write_json(path, {"sent": sent, "blocks": blocks})
+    return write_json(path, {"sent": sent, "blocks": blocks})
 
 
 def forget_turn(path) -> None:

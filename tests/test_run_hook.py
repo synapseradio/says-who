@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import json
 import os
-import stat
 import subprocess
 import sys
 import tempfile
@@ -34,7 +33,14 @@ from fixtures import (
     payload_text,
     payload_with_every_kind_of_value,
 )
-from support import HOOK_TIMEOUT, HOOKS, hook_output, isolated_environment, required
+from support import (
+    HOOK_TIMEOUT,
+    HOOKS,
+    hook_output,
+    isolated_environment,
+    required,
+    write_program,
+)
 
 GUARD = HOOKS / "run-hook.sh"
 
@@ -71,18 +77,13 @@ SHARED_BODIES = {
 _shared: Path
 
 
-def write_executable(program: Path, body: str) -> None:
-    program.write_text("#!/bin/bash\n" + body)
-    program.chmod(program.stat().st_mode | stat.S_IEXEC | stat.S_IXGRP | stat.S_IXOTH)
-
-
 def setUpModule() -> None:
     global _shared
     holder = tempfile.TemporaryDirectory()
     unittest.addModuleCleanup(holder.cleanup)
     _shared = Path(holder.name)
     for name, body in SHARED_BODIES.items():
-        write_executable(_shared / name, body)
+        write_program(_shared / name, body)
 
 
 class World:
@@ -104,9 +105,6 @@ class World:
         self.settings = {"SW_PYTHON_RUNS": str(self.python_runs), "SW_REAL_PYTHON": sys.executable}
         self.uname("Linux")
         self.xcode_select(0)
-
-    def install(self, name: str, body: str) -> None:
-        write_executable(self.stubs / name, body)
 
     def link_shared(self, name: str) -> None:
         program = self.stubs / name

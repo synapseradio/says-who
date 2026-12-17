@@ -24,15 +24,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from says_who.delivery import deliver
 from says_who.hookio import read_payload
-from says_who.ledger import forget_turn, state_dir, state_key, state_path
+from says_who.ledger import forget_turn, state_dir, turn_path
 from says_who.mode import enforcing
 
 
 def main() -> None:
     payload = read_payload()
-    # Without an agent_id, state_key names the session's own record.
+    # Without an agent_id, turn_path names the session's own record.
     if enforcing() and payload.get("agent_id"):
-        forget_turn(state_path(state_dir(), f"{state_key(payload)}-stop-sent"))
+        forget_turn(turn_path(state_dir(), payload))
     deliver("SubagentStart")
 
 

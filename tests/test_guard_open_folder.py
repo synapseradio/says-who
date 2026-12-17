@@ -14,21 +14,21 @@ from __future__ import annotations
 
 import json
 import os
-import stat
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 from fixtures import session_start
-from support import HOOK_TIMEOUT, SESSION_START, isolated_environment, run_hook_command
+from support import (
+    HOOK_TIMEOUT,
+    SESSION_START,
+    isolated_environment,
+    run_hook_command,
+    write_program,
+)
 
 from says_who.delivery import rule_text
-
-
-def write_program(path: Path, body: str) -> None:
-    path.write_text(f"#!/bin/sh\n{body}\n")
-    path.chmod(path.stat().st_mode | stat.S_IEXEC)
 
 
 class AFolderTheSessionOpensRunsNoneOfItsOwnCode(unittest.TestCase):

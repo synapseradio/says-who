@@ -19,9 +19,9 @@ from says_who.ledger import (
     prune,
     read_reported,
     read_turn,
+    reported_path,
     state_dir,
-    state_key,
-    state_path,
+    turn_path,
     unrecorded,
     write_reported,
 )
@@ -50,14 +50,14 @@ def run_batch(payload) -> None:
     transcript = batch_transcript(payload)
     if not transcript or not Path(transcript).exists():
         sys.exit(0)
-    lines_by_mark = marked_lines(last_turn_text(transcript))
     directory = state_dir()
     if not prepare(directory):
         sys.exit(0)
+    lines_by_mark = marked_lines(last_turn_text(transcript))
     prune(directory, time.time())
-    path = state_path(directory, state_key(payload))
+    path = reported_path(directory, payload)
     reported = read_reported(path)
-    sent, _ = read_turn(state_path(directory, f"{state_key(payload)}-stop-sent"))
+    sent, _ = read_turn(turn_path(directory, payload))
     seen = set(reported) | set(sent)
     fresh = unrecorded(lines_by_mark, seen)
     if not fresh:

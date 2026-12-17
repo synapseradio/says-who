@@ -25,18 +25,14 @@ from says_who.ledger import (
     prepare,
     read_reported,
     read_turn,
+    reported_path,
     state_dir,
-    state_key,
-    state_path,
+    turn_path,
     write_turn,
 )
 from says_who.messages import at_limit_line, build_block, sent_back_line, unsourced_line
 from says_who.output import block, person_only
-from says_who.scan import (
-    last_turn_entries,
-    marked_lines,
-    text_blocks,
-)
+from says_who.scan import last_turn_text, marked_lines
 
 # The most blocks one turn draws from this hook. The harness overrides the
 # next block after eight consecutive continuations, per
@@ -91,7 +87,7 @@ def open_turn(payload, again) -> Turn:
     none can be kept it counts as one past the cap.
     """
     directory = state_dir()
-    path = state_path(directory, f"{state_key(payload)}-stop-sent")
+    path = turn_path(directory, payload)
     recordable = False
     recorded, issued, cap = [], 0, BLOCK_CAP
     if again is not False or payload.get("agent_id"):
@@ -176,16 +172,9 @@ def stop_pass(payload, *, delegate: bool) -> None:
     # A later pass judges the reply rewritten after the block. The earlier
     # messages of the turn hold the superseded draft, whose lines the rewrite
     # already answered, so only the rewrite is read.
-    entries = last_turn_entries(transcript) if transcript and Path(transcript).exists() else []
     if not again:
-        drafted = [
-            text
-            for entry in entries
-            if entry.get("type") == "assistant"
-            for text in text_blocks(entry.get("message", {}))
-        ]
-        texts = drafted + texts
-        handed_back = frozenset(read_reported(state_path(state_dir(), state_key(payload))))
+        texts = last_turn_text(transcript) + texts
+        handed_back = frozenset(read_reported(reported_path(state_dir(), payload)))
     turn = open_turn(payload, again)
     found = findings_for(reply, texts, handed_back)
     counted = record(turn, found)

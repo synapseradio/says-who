@@ -5,10 +5,15 @@ from __future__ import annotations
 import json
 import os
 import resource
+import stat
 import subprocess
 import sys
+import tempfile
+import unittest
 from collections.abc import Sequence
 from pathlib import Path
+
+from fixtures import write_transcript
 
 PLUGIN_ROOT = Path(__file__).resolve().parent.parent
 HOOKS = PLUGIN_ROOT / "hooks"
@@ -78,12 +83,11 @@ def run_hook(
     *,
     env: dict[str, str],
     script: Path,
-    timeout: float = HOOK_TIMEOUT,
     cannot_write_files: bool = False,
 ) -> tuple[int, str, str]:
     """Drive a hook script's entry the way the harness does, as (exit code, stdout, stderr).
 
-    The script runs in a child process under `env` and `timeout`. With
+    The script runs in a child process under `env` and HOOK_TIMEOUT. With
     `cannot_write_files` the child's file-size limit is 0, so every write to a
     file fails the way a full disk fails it, which `chmod` cannot imitate for
     a process running as root.
@@ -95,7 +99,7 @@ def run_hook(
         text=True,
         check=False,
         env=env,
-        timeout=timeout,
+        timeout=HOOK_TIMEOUT,
         preexec_fn=_limit_file_size if cannot_write_files else None,
     )
     return completed.returncode, completed.stdout, completed.stderr
@@ -150,3 +154,33 @@ def required(output: dict | None) -> dict:
         message = "the hook printed no output, and this test needs it"
         raise AssertionError(message)
     return output
+
+
+def write_program(path: Path, body: str) -> None:
+    """An executable `/bin/sh` script at `path`."""
+    path.write_text(f"#!/bin/sh\n{body}\n")
+    path.chmod(path.stat().st_mode | stat.S_IEXEC | stat.S_IXGRP | stat.S_IXOTH)
+
+
+class HookCase(unittest.TestCase):
+    """A test that drives hook scripts against a throwaway home and plugin data folder."""
+
+    def setUp(self) -> None:
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.root = Path(scratch.name)
+        self.env = isolated_environment(self.root / "home", plugin_data=self.root / "data")
+
+    def transcript(self, *lines, name="session.jsonl") -> str:
+        return write_transcript(self.root / name, *lines)
+
+    def run_pass(self, script, payload, *, env=None, cannot_write_files=False) -> dict | None:
+        """The output of a hook that exits 0, or None where it printed nothing."""
+        code, stdout, stderr = run_hook(
+            payload,
+            env=self.env if env is None else env,
+            script=script,
+            cannot_write_files=cannot_write_files,
+        )
+        assert code == 0, f"exit {code}: {stderr}"
+        return hook_output(stdout)

@@ -10,9 +10,7 @@ binds a process running as root.
 
 from __future__ import annotations
 
-import tempfile
 import unittest
-from pathlib import Path
 
 from fixtures import (
     UNSOURCED_CLAIM,
@@ -23,40 +21,22 @@ from fixtures import (
     subagent_handback,
     subagent_start,
     user_text,
-    write_transcript,
 )
 from support import (
     POST_TOOL_BATCH,
     STOP,
     SUBAGENT_HANDBACK,
     SUBAGENT_START,
-    hook_output,
+    HookCase,
     isolated_environment,
     required,
-    run_hook,
 )
 
 from says_who.messages import at_limit_line, unsourced_line
 from says_who.passes import BLOCK_CAP
 
 
-class RecordCase(unittest.TestCase):
-    def setUp(self) -> None:
-        scratch = tempfile.TemporaryDirectory()
-        self.addCleanup(scratch.cleanup)
-        self.root = Path(scratch.name)
-        self.env = isolated_environment(self.root / "home", plugin_data=self.root / "data")
-
-    def run_pass(self, script, payload, *, env=None, cannot_write_files=False) -> dict | None:
-        code, stdout, stderr = run_hook(
-            payload,
-            env=self.env if env is None else env,
-            script=script,
-            cannot_write_files=cannot_write_files,
-        )
-        assert code == 0, f"exit {code}: {stderr}"
-        return hook_output(stdout)
-
+class RecordCase(HookCase):
     def denied(self, result) -> bool:
         return result is not None and "hookSpecificOutput" in result
 
@@ -89,9 +69,7 @@ class WithNoPluginDataFolderNothingIsWritten(RecordCase):
         home.mkdir()
         temporary.mkdir()
         env = {**isolated_environment(home), "TMPDIR": str(temporary)}
-        transcript = write_transcript(
-            self.root / "session.jsonl", user_text(USER_REQUEST), assistant_text(UNSOURCED_CLAIM)
-        )
+        transcript = self.transcript(user_text(USER_REQUEST), assistant_text(UNSOURCED_CLAIM))
         before = sorted(self.root.rglob("*"))
 
         first = required(
@@ -141,9 +119,7 @@ class ASubagentStartBeginsItsTurnOverAndASessionStartDoesNot(RecordCase):
 
 class ABatchThatCannotStoreItsRecordStaysSilent(RecordCase):
     def test_a_write_batch_with_a_marked_line_prints_nothing_and_exits_clean(self) -> None:
-        transcript = write_transcript(
-            self.root / "session.jsonl", user_text(USER_REQUEST), assistant_text(UNSOURCED_CLAIM)
-        )
+        transcript = self.transcript(user_text(USER_REQUEST), assistant_text(UNSOURCED_CLAIM))
 
         result = self.run_pass(
             POST_TOOL_BATCH,
