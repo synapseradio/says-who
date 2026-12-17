@@ -1,15 +1,3 @@
-"""Tests for the block count of a subagent's turn: handback denials and SubagentStop blocks add up to two.
-
-    uv run --no-project --python 3.14 python -m unittest discover -s tests -p test_subagent_turn_count.py -v
-
-A subagent that delivers its report through SubagentHandback is denied at
-most BLOCK_CAP times in a turn, and one that ends on SubagentStop is blocked at
-most that often; a subagent can meet both hooks in one turn, and the harness
-ends a subagent whose report is refused too often. The tests drive the hook
-scripts for one agent_id and one data folder. A main session's Stop still
-starts its count over at each pass that follows no block.
-"""
-
 from __future__ import annotations
 
 import unittest

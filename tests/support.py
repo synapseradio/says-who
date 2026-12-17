@@ -1,5 +1,3 @@
-"""What the says-who tests share: an isolated environment and the ways to run a hook."""
-
 from __future__ import annotations
 
 import json
@@ -24,12 +22,8 @@ SUBAGENT_HANDBACK = HOOKS / "subagent-handback.py"
 STOP = HOOKS / "stop.py"
 SUBAGENT_STOP = HOOKS / "subagent-stop.py"
 
-# Each test finishes within ten seconds, so a launch that outlasts this fails
-# the test with room to report it.
 HOOK_TIMEOUT = 8
 
-# What a test never inherits: the variables that could point a hook at a real
-# session's state or at the developer's own git and XDG configuration.
 _SCRUBBED = ("CLAUDE_PLUGIN_DATA", "CLAUDE_PLUGIN_OPTION_ENFORCE")
 _SCRUBBED_PREFIXES = ("XDG_", "GIT_")
 
@@ -40,14 +34,6 @@ def isolated_environment(
     path_dirs: Sequence[str] | None = None,
     plugin_data: Path | None = None,
 ) -> dict[str, str]:
-    """A child process's environment: a throwaway HOME, XDG directories and git config.
-
-    Without `path_dirs` the rest of the caller's environment carries over,
-    minus the variables a hook could be pointed at real state through. With
-    `path_dirs` the environment is only what this function sets, PATH being
-    those directories. CLAUDE_PLUGIN_DATA is set where `plugin_data` is given,
-    as the harness sets it for a hook and as it is absent outside the harness.
-    """
     inherited = (
         {}
         if path_dirs is not None
@@ -85,13 +71,6 @@ def run_hook(
     script: Path,
     cannot_write_files: bool = False,
 ) -> tuple[int, str, str]:
-    """Drive a hook script's entry the way the harness does, as (exit code, stdout, stderr).
-
-    The script runs in a child process under `env` and HOOK_TIMEOUT. With
-    `cannot_write_files` the child's file-size limit is 0, so every write to a
-    file fails the way a full disk fails it, which `chmod` cannot imitate for
-    a process running as root.
-    """
     completed = subprocess.run(
         [sys.executable, str(script)],
         input=json.dumps(payload),
@@ -106,7 +85,6 @@ def run_hook(
 
 
 def hook_command(script: Path) -> tuple[str, int]:
-    """The command string and the time limit in seconds hooks.json gives the hook running `script`."""
     for matchers in json.loads((HOOKS / "hooks.json").read_text())["hooks"].values():
         for matcher in matchers:
             for hook in matcher["hooks"]:
@@ -124,12 +102,6 @@ def run_hook_command(
     cwd: Path,
     timeout: float | None = None,
 ) -> subprocess.CompletedProcess[str]:
-    """Run the command hooks.json gives the hook running `script`, as Claude Code does.
-
-    The command goes through `/bin/sh -c` in `cwd`, with CLAUDE_PLUGIN_ROOT
-    exported to the plugin's folder and `stdin` as the payload. Without
-    `timeout`, the hook's own time limit from hooks.json applies.
-    """
     command, hook_limit = hook_command(script)
     return subprocess.run(
         ["/bin/sh", "-c", command],
@@ -144,12 +116,10 @@ def run_hook_command(
 
 
 def hook_output(stdout: str) -> dict | None:
-    """A hook's JSON output, or None where it printed nothing."""
     return json.loads(stdout) if stdout.strip() else None
 
 
 def required(output: dict | None) -> dict:
-    """The hook's output, failing the test where the hook stayed silent."""
     if output is None:
         message = "the hook printed no output, and this test needs it"
         raise AssertionError(message)
@@ -157,14 +127,11 @@ def required(output: dict | None) -> dict:
 
 
 def write_program(path: Path, body: str) -> None:
-    """An executable `/bin/sh` script at `path`."""
     path.write_text(f"#!/bin/sh\n{body}\n")
     path.chmod(path.stat().st_mode | stat.S_IEXEC | stat.S_IXGRP | stat.S_IXOTH)
 
 
 class HookCase(unittest.TestCase):
-    """A test that drives hook scripts against a throwaway home and plugin data folder."""
-
     def setUp(self) -> None:
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
@@ -175,7 +142,6 @@ class HookCase(unittest.TestCase):
         return write_transcript(self.root / name, *lines)
 
     def run_pass(self, script, payload, *, env=None, cannot_write_files=False) -> dict | None:
-        """The output of a hook that exits 0, or None where it printed nothing."""
         code, stdout, stderr = run_hook(
             payload,
             env=self.env if env is None else env,

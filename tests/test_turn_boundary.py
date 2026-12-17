@@ -1,12 +1,3 @@
-"""Contract tests for where a turn starts, run from the plugin root.
-
-    uv run --no-project --python 3.14 python -m unittest discover -s tests -p test_turn_boundary.py -v
-
-A pass after a block reads the reply the block sent back, so the hook's own
-feedback continues the turn, as loaded skill text does. A message sent to an
-agent from a person, a coordinator or another subagent starts a new one.
-"""
-
 from __future__ import annotations
 
 import os
@@ -62,12 +53,6 @@ class InjectedTextContinuesTheTurn(unittest.TestCase):
 
 
 class AMessageThatSetsAnAgentToWorkStartsATurn(unittest.TestCase):
-    """A message from a person, a coordinator or another subagent starts a turn.
-
-    The first reply after it is judged on its own, for the main session's reply
-    and for a subagent's report.
-    """
-
     SENDERS = ("human", "coordinator", "peer")
 
     def setUp(self) -> None:
@@ -76,7 +61,6 @@ class AMessageThatSetsAnAgentToWorkStartsATurn(unittest.TestCase):
         self.root = Path(scratch.name)
 
     def reports(self, sender, *, delegate) -> tuple[Path, dict[str, str]]:
-        """An agent whose draft was blocked, whose rewrite went through, and who then got a message."""
         home = self.root / f"{sender}-{'delegate' if delegate else 'main'}"
         home.mkdir()
         transcript = home / "agent.jsonl"

@@ -1,15 +1,3 @@
-"""Contract tests for the guard's answer to a large payload where no usable python3 exists and `enforce` is off.
-
-    uv run --no-project --python 3.14 python -m unittest discover -s tests -p test_guard_large_payload.py -v
-
-With the option off, the guard stays silent for a payload that is one JSON
-object, and it must finish inside the time limit hooks.json gives the hook. A
-payload longer than 250,000 bytes is judged by its outer braces alone, since
-reading it all would outlast that limit; a shorter one that is not JSON is
-still reported to the model. Each test runs the command hooks.json gives the
-Stop hook through `/bin/sh -c`, with a PATH that holds no python3.
-"""
-
 from __future__ import annotations
 
 import json
@@ -26,7 +14,6 @@ LIMIT_BYTES = 250_000
 
 
 def array_of_numbers(characters: int) -> str:
-    """A JSON array of single-digit numbers, `characters` long at the least."""
     count = characters // 2 + 1
     return "[" + ",".join(["7"] * count) + "]"
 
@@ -46,7 +33,6 @@ class GuardCase(unittest.TestCase):
         }
 
     def run_guard(self, payload: str) -> subprocess.CompletedProcess[str]:
-        """The Stop hook's command on `payload`, failing the test where it outlasts its time limit."""
         _, limit = hook_command(STOP)
         try:
             return run_hook_command(STOP, payload, env=self.env, cwd=self.opened)

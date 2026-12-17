@@ -1,12 +1,3 @@
-"""Regression tests for input the hooks cannot read: they finish in time, and a marked claim still goes back.
-
-    uv run --no-project --python 3.14 python -m unittest discover -s tests -p test_hostile_input.py -v
-
-A reply or a transcript is text the model and the tools wrote, and a hook that
-stalls or crashes on it lets the reply through unchecked. Each test drives the
-Stop hook's script in a child process, as the harness does.
-"""
-
 from __future__ import annotations
 
 import subprocess
@@ -28,7 +19,6 @@ LONE_SURROGATE = "\ud800"
 
 class HostileCase(HookCase):
     def run_stop(self, payload) -> tuple[int, str, dict | None]:
-        """The Stop hook's exit code, its stderr and its output, failing the test where it outlasts HOOK_TIMEOUT."""
         try:
             code, stdout, stderr = run_hook(payload, env=self.env, script=STOP)
         except subprocess.TimeoutExpired:

@@ -1,13 +1,3 @@
-"""Regression tests for what the hooks do when their record cannot be kept, and when a subagent starts again.
-
-    uv run --no-project --python 3.14 python -m unittest discover -s tests -p test_record_safety.py -v
-
-Each test drives the hook scripts in child processes, as the harness does. A
-record that cannot be written is imitated with a file-size limit of 0 in the
-child, which fails every write the way a full disk does and, unlike `chmod`,
-binds a process running as root.
-"""
-
 from __future__ import annotations
 
 import unittest

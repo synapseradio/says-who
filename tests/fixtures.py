@@ -1,11 +1,3 @@
-"""Invented sample data for every says-who test: sentences, hook payloads and transcript lines.
-
-Each sentence and each payload shape is written here once. The subjects are
-widgets, shelves and sprockets, so no sample reads as a real project, company
-or customer. The payload fields are the ones https://code.claude.com/docs/en/hooks
-documents for each event, with a builder per event.
-"""
-
 from __future__ import annotations
 
 import json
@@ -18,7 +10,6 @@ MARKS = (UNSOURCED_MARK, SECONDHAND_MARK)
 
 
 def claim_under(mark: str) -> str:
-    """The sample claim, ending on `mark`."""
     return f"The widget has no other owners {mark}."
 
 
@@ -53,15 +44,10 @@ SKILL_TEXT = "Base directory for this skill: /skills/sample"
 
 
 def numbered_claim(index: int) -> str:
-    """A claim no other sample sentence repeats, one per `index`."""
     return f"Widget claim {index} holds [?]."
 
 
-# Transcript lines, as Claude Code records them in a session's .jsonl file.
-
-
 def entry(kind: str, content: object) -> str:
-    """One transcript line."""
     return json.dumps({"type": kind, "message": {"role": kind, "content": content}})
 
 
@@ -82,7 +68,6 @@ def tool_result(tool_use_id: str = "t1") -> str:
 
 
 def injected_text(content: object, **fields: object) -> str:
-    """A user entry Claude Code writes itself, flagged `isMeta`."""
     return json.dumps(
         {"type": "user", "isMeta": True, "message": {"role": "user", "content": content}, **fields}
     )
@@ -97,18 +82,13 @@ def skill_text() -> str:
 
 
 def message_to_finished_subagent(sender: str) -> str:
-    """A message sent to a subagent that already reported, from `sender`'s origin."""
     return injected_text(FOLLOW_UP_MESSAGE, origin={"kind": sender})
 
 
 def write_transcript(path: Path, *lines: str) -> str:
-    """Write `lines` as the transcript at `path`, returning the path as a string."""
     path.write_text("\n".join(lines) + "\n")
     return str(path)
 
-
-# Hook payloads, one builder per event. A builder leaves out a field whose
-# argument is None, which is how a test sends a payload without it.
 
 SESSION_ID = "session-one"
 AGENT_ID = "agent-one"
@@ -117,7 +97,6 @@ MISSING_TRANSCRIPT = "/nonexistent/widgets/transcript.jsonl"
 
 
 def tool_call(name: str, tool_use_id: str | None = None) -> dict:
-    """One entry of a PostToolBatch payload's `tool_calls`."""
     return {
         "tool_name": name,
         "tool_input": {},
@@ -197,7 +176,6 @@ def subagent_handback(
     transcript_path: str = MISSING_TRANSCRIPT,
     **fields: object,
 ) -> dict:
-    """The PreToolUse payload for the `SubagentHandback` tool, whose input carries the report."""
     return {
         "session_id": session_id,
         "transcript_path": transcript_path,
@@ -263,11 +241,6 @@ def subagent_stop(
 
 
 def payload_for(event: str | None, **fields: object) -> dict:
-    """A payload for the event named `event`, whatever its builder needs, with `fields` over it.
-
-    An event no builder covers gets the fields every event carries, and None
-    leaves out the event's name.
-    """
     builders = {
         "SessionStart": session_start,
         "SubagentStart": subagent_start,
@@ -283,12 +256,10 @@ def payload_for(event: str | None, **fields: object) -> dict:
 
 
 def payload_text(event: str | None, **fields: object) -> str:
-    """The JSON text of `payload_for`, as a hook reads it on stdin."""
     return json.dumps(payload_for(event, **fields))
 
 
 def payload_with_every_kind_of_value(event: str) -> str:
-    """The JSON text of a payload that holds each JSON value type, nested, over several lines."""
     return json.dumps(
         payload_for(
             event,
@@ -303,7 +274,6 @@ def payload_with_every_kind_of_value(event: str) -> str:
     )
 
 
-# Payload texts a hook cannot read as JSON, each with the event whose name it still carries.
 TRUNCATED_PAYLOAD = '{"hook_event_name": "Stop", '
 MALFORMED_PAYLOADS = (
     ("a bare word where a member belongs", '{"hook_event_name":"Stop", garbage}', "Stop"),
@@ -320,5 +290,4 @@ MALFORMED_PAYLOADS = (
 
 
 def payload_holding_raw_string(content: str) -> str:
-    """Payload text whose `text` string holds `content` as written, with no escaping applied."""
     return '{"hook_event_name":"PreToolUse","text":"' + content + '"}'

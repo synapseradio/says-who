@@ -1,13 +1,3 @@
-"""Contract test for resuming a transcript scan, run from the plugin root.
-
-    uv run --no-project --python 3.14 python -m unittest discover -s tests -p test_scan_resume.py -v
-
-The hooks scan the same growing transcript on every pass and keep a byte
-offset between passes so each one reads only what is new. Whatever the
-offset, a pass returns what a fresh read from byte 0 returns for the same
-file.
-"""
-
 import json
 import os
 import tempfile
@@ -41,8 +31,6 @@ class AResumedScanMatchesAFreshRead(unittest.TestCase):
             return last_turn_entries(self.transcript)
 
     def _check(self, expected: list[dict], when: str) -> None:
-        # The recorded offset persists between calls under one data
-        # directory; a new empty directory stores none, so it reads from 0.
         resumed = self._scan(self.root / "data")
         fresh = self._scan(self.root / f"fresh-{when.replace(' ', '-')}")
         assert fresh == expected, f"a fresh read after {when} is not the turn written"

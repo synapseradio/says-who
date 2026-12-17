@@ -1,14 +1,3 @@
-"""Tests for the `enforce` plugin option: off, the rules are still delivered and no enforcement hook acts.
-
-    uv run --no-project --python 3.14 python -m unittest discover -s tests -p test_mode.py -v
-
-Claude Code exports the option to each hook as CLAUDE_PLUGIN_OPTION_ENFORCE. Each
-hook case runs the real script in a child process under an isolated environment,
-with that variable set to `false`. The enforcement hooks get the payloads that
-draw output when the option is on, so a silent hook is the option's doing and no
-payload's.
-"""
-
 from __future__ import annotations
 
 import unittest
@@ -44,7 +33,6 @@ OPTION = "CLAUDE_PLUGIN_OPTION_ENFORCE"
 
 class EnforceCase(HookCase):
     def environment(self, value: str) -> dict[str, str]:
-        """The case's isolated environment with the option set to `value`."""
         return {**self.env, OPTION: value}
 
     def run_with(self, value: str, script: Path, payload: dict) -> dict | None:
@@ -87,7 +75,6 @@ class OnlyFalseZeroNoAndOffTurnEnforcementOff(unittest.TestCase):
         from says_who.mode import OPTION_ENV, enforcing
 
         assert OPTION_ENV == OPTION
-        # (label, value, enforcing)
         rows = (
             ("false", "false", False),
             ("zero", "0", False),

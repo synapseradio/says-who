@@ -1,20 +1,3 @@
-"""Tests for hooks/run-hook.sh, the guard every hook command runs through.
-
-Run from the plugin root:
-
-    uv run --no-project --python 3.9 python -m unittest discover -s tests -p 'test_run_hook.py' -v
-
-Each test builds a world in a temporary directory: a directory of stand-in
-programs that becomes the child's whole PATH, and a HOME, TMPDIR and working
-directory beside it. Stand-ins for python3, uname and xcode-select cover every
-branch without a real interpreter or Apple's real stub. A stand-in python3
-logs each run to a second temporary directory.
-
-The three stand-ins are written once per module and hard-linked into each
-world, because a freshly written executable is slow on its first run on macOS.
-What differs between worlds reaches them through environment variables.
-"""
-
 from __future__ import annotations
 
 import json
@@ -87,8 +70,6 @@ def setUpModule() -> None:
 
 
 class World:
-    """One child's machine: stand-in programs, a HOME, a TMPDIR, and a working directory."""
-
     def __init__(self, root: Path, records: Path) -> None:
         self.root = root
         self.stubs = root / "stubs"
@@ -112,7 +93,6 @@ class World:
             os.link(_shared / name, program)
 
     def python3(self, version_line: str) -> None:
-        """A python3 that reports `version_line`, logs each run, and otherwise is the real interpreter."""
         self.link_shared("python3")
         self.settings["SW_PYTHON_VERSION"] = version_line
 
@@ -225,7 +205,6 @@ class GuardReportCase(WorldTestCase):
         assert len(result.stderr.splitlines()) == 1, f"stderr was {result.stderr!r}"
 
     def reported_text(self, result: subprocess.CompletedProcess[str]) -> tuple[dict, str]:
-        """The stdout JSON and the text the user is shown, checked to name python3 3.9."""
         self.assert_one_line_on_stderr_and_exit_0(result)
         output = required(hook_output(result.stdout))
         text = output["systemMessage"]
@@ -303,12 +282,6 @@ class WithoutAUsablePython3TheGuardReportsInsteadOfRunningTheHook(GuardReportCas
                 self.assert_blocked(result)
 
     def test_apple_python3_is_never_run_without_the_developer_tools(self) -> None:
-        """The python3 at the Apple path is not run when `xcode-select -p` fails.
-
-        `SAYS_WHO_APPLE_PYTHON3` stands in for the fixed path `/usr/bin/python3`,
-        which a test cannot replace. It names the stand-in python3, whose log
-        records every run, `--version` included.
-        """
         world = self.new_world(apple_stub_without_developer_tools)
 
         result = world.run_guard(payload_text("SessionStart"))
@@ -353,7 +326,6 @@ class WithoutAUsablePython3TheGuardFollowsTheEnforceSetting(GuardReportCase):
                         self.assert_form_for(result, event)
 
     def test_an_unknown_event_or_unreadable_payload_still_gets_the_failure(self) -> None:
-        # (label, payload, the event whose form the failure takes, or None for a stop-style block)
         rows = [(label, payload, None) for label, payload in UNRECOGNIZED_PAYLOADS]
         rows += list(MALFORMED_PAYLOADS)
         for label, payload, event in rows:
@@ -376,8 +348,6 @@ class WithoutAUsablePython3TheGuardFollowsTheEnforceSetting(GuardReportCase):
                     self.assert_form_for(result, event)
 
     def test_strings_are_read_by_the_rules_of_json(self) -> None:
-        # RFC 8259 section 7 sets which strings are valid; `json.loads` judges each payload here.
-        # (label, text between the quotes), written raw so no escape changes before the guard sees it
         accepted = (
             ("an escaped quote", r"\""),
             ("an escaped backslash", r"\\"),

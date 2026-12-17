@@ -1,15 +1,3 @@
-"""Contract test for the guard: a folder the session opens runs none of its own code.
-
-    uv run --no-project --python 3.14 python -m unittest discover -s tests -p test_guard_open_folder.py -v
-
-Claude Code runs a hook's command from the folder the person opened, which can
-hold files someone else wrote. The test plants a `bash`, a `python3`, a
-`json.py`, a `sitecustomize.py` and an environment file in that folder, each
-recording that it ran, and runs the command hooks.json gives the SessionStart
-hook through `/bin/sh -c`, as Claude Code does. A test that started
-hooks/run-hook.sh by its path would skip the command line this holds.
-"""
-
 from __future__ import annotations
 
 import json
@@ -42,13 +30,11 @@ class AFolderTheSessionOpensRunsNoneOfItsOwnCode(unittest.TestCase):
         self.system = root / "system"
         for folder in (self.opened, self.system):
             folder.mkdir()
-        # The programs a person's PATH holds: a bash, and the python3 the hook may use.
         write_program(self.system / "bash", 'exec /bin/bash "$@"')
         write_program(self.system / "python3", f'exec "{sys.executable}" "$@"')
         self.plant()
 
     def plant(self) -> None:
-        """Files in the opened folder that record themselves in `ran` when anything runs them."""
         record = f'echo "$0" >> "{self.ran}"'
         for name in ("bash", "python3", "uname", "xcode-select"):
             write_program(self.opened / name, record)

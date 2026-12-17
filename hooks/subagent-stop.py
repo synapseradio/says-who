@@ -1,11 +1,4 @@
 #!/usr/bin/env python3
-"""SubagentStop hook: checks the report a delegate ends with.
-
-Blocks on a pass that finds a marked line, up to BLOCK_CAP blocks in a turn,
-the denials of hooks/subagent-handback.py included.
-Reads the model's own text for marks alone.
-"""
-
 import sys
 from pathlib import Path
 

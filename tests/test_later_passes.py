@@ -1,8 +1,3 @@
-"""Tests for the passes after a block: a line still marked is sent back again, and at the block limit only the person is told.
-
-uv run --no-project --python 3.14 python -m unittest discover -s tests -p test_later_passes.py -v
-"""
-
 from __future__ import annotations
 
 import unittest
@@ -20,8 +15,6 @@ from support import STOP, HookCase, required
 from says_who.messages import at_limit_line
 from says_who.passes import BLOCK_CAP
 
-# The harness overrides a turn's next block after eight consecutive
-# continuations, per https://code.claude.com/docs/en/hooks.
 HARNESS_CONTINUATION_LIMIT = 8
 
 

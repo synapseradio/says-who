@@ -1,5 +1,3 @@
-"""Reading a transcript and finding the marked lines in it."""
-
 import json
 import os
 import re
@@ -10,19 +8,12 @@ from .marks import MARK_NAMES, MARKS
 
 SCAN_STATE_SUFFIX = ".scan-offset.json"
 
-# A code span (https://spec.commonmark.org/0.31.2/#code-spans): a run of
-# backticks, then text, then the next run of exactly as many. Runs of any
-# other length inside the text are part of it. Pairs within one line.
 INLINE_CODE = re.compile(r"(?<!`)(`+)(?!`).+?(?<!`)\1(?!`)")
 
-# What blanked text is filled with, so an offset into the raw line survives.
 BLANK = "\x00"
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 BLOCKQUOTE = re.compile(r"^ {0,3}>")
 
-# A quotation. Double quotes may run across the line ends of one paragraph,
-# since prose wraps; a single quote also writes an apostrophe, so it pairs
-# only within its line.
 QUOTED = re.compile(
     r'"[^"]{0,600}"'
     r"|“[^”]{0,600}”"
@@ -33,16 +24,10 @@ NOT_A_LINE_END = re.compile(r"[^\n]")
 
 LEADING_MARKERS = re.compile(r"^(?:[-*+]\s+)+")
 
-# The origin kinds of a message that starts a turn, "peer" being another subagent.
 MESSAGE_SENDERS = ("human", "coordinator", "peer")
 
 
 def claim_text(line) -> str:
-    """The line trimmed, without the list markers it opens on.
-
-    A flagged line is identified by this text, so a line copied back under an
-    extra bullet names the same line.
-    """
     return LEADING_MARKERS.sub("", line.strip())
 
 
@@ -67,11 +52,6 @@ def _is_sent_message(entry) -> bool:
 
 
 def is_real_user_entry(entry) -> bool:
-    # Tool results reach the transcript as user entries too, carrying
-    # tool_result blocks where a typed turn carries text. Stop hook feedback
-    # and loaded skill text arrive as user text flagged isMeta, inside the
-    # turn they continue. A message from a person or another agent can be
-    # flagged isMeta too, with an origin naming its sender.
     if entry.get("type") != "user":
         return False
     if entry.get("isMeta") and not _is_sent_message(entry):
@@ -85,7 +65,6 @@ def is_real_user_entry(entry) -> bool:
 
 
 def _turn_state_path(directory, transcript_path) -> Path:
-    """Where this transcript's turn-boundary offset lives, one file per file scanned."""
     resolved = str(Path(transcript_path).resolve())
     return directory / f"{fingerprint(resolved)}{SCAN_STATE_SUFFIX}"
 
@@ -97,7 +76,6 @@ def _load_turn_start(path) -> int:
 
 
 def last_turn_text(transcript_path) -> list[str]:
-    """Assistant text blocks since the most recent real user message."""
     return [
         text
         for entry in last_turn_entries(transcript_path)
@@ -107,13 +85,6 @@ def last_turn_text(transcript_path) -> list[str]:
 
 
 def last_turn_entries(transcript_path) -> list[dict]:
-    """The assistant entries and tool results since the most recent real user message, in order.
-
-    Rescans only the bytes written since the transcript's last confirmed
-    turn boundary, not the whole file. That boundary is a byte offset
-    persisted in the per-session state directory, holding one integer and
-    no conversation text.
-    """
     try:
         size = os.path.getsize(transcript_path)
     except (OSError, ValueError):
@@ -123,7 +94,7 @@ def last_turn_entries(transcript_path) -> list[dict]:
     state_path = _turn_state_path(directory, transcript_path) if prepare(directory) else None
     start = _load_turn_start(state_path)
     if start > size:
-        start = 0  # the file shrank or was replaced; the old boundary is stale
+        start = 0
 
     turn = []
     boundary = start
@@ -151,13 +122,11 @@ def last_turn_entries(transcript_path) -> list[dict]:
         return []
 
     if state_path is not None and boundary != start:
-        # A failed write costs the next pass a rescan, so its result goes unread.
         write_json(state_path, {"turn_start_offset": boundary})
     return turn
 
 
 def fenced_line_numbers(lines) -> set[int]:
-    """Indices of the lines inside a fence that closes."""
     fenced = set()
     opened_at = None
     opener = ""
@@ -177,20 +146,10 @@ def fenced_line_numbers(lines) -> set[int]:
 
 
 def names_in_words(line, mark) -> bool:
-    """Whether the line calls the mark by the name the vocabulary gives it.
-
-    The discriminator comes from MARK_NAMES rather than from a list kept
-    here, so a renamed mark renames what a mention has to say.
-    """
     return MARK_NAMES[mark].lower() in line.lower()
 
 
 def _mention_forms(mark) -> tuple[re.Pattern[str], re.Pattern[str]]:
-    """How a glyph is written, outside a code span, on a line that only names it.
-
-    In quotes of its own, or straight after its own name. Both read as
-    pointing at the mark.
-    """
     glyph = re.escape(mark)
     name = re.escape(MARK_NAMES[mark])
     return (
@@ -203,15 +162,6 @@ MENTION_FORMS = {mark: _mention_forms(mark) for mark in MARKS}
 
 
 def _read_line(line) -> str:
-    """The line's claiming prose.
-
-    The prose is the line with its inline code and its mentioned glyphs
-    blanked at equal length, so an offset into one is an offset into the
-    other. A code span never claims. Outside code, a glyph drops out only where
-    the same line calls that mark by name and writes the glyph in quotes of
-    its own or straight after the name, which reads as documenting the mark
-    rather than claiming under it.
-    """
     named = {mark for mark in MARKS if names_in_words(line, mark)}
     chars = list(line)
 
@@ -229,10 +179,6 @@ def _read_line(line) -> str:
 
 
 def _blank_quotation(match: re.Match[str]) -> str:
-    """The quotation blanked at equal length, unless it holds a mark alone.
-
-    Quotes around a bare mark leave it a claim.
-    """
     quoted = match.group(0)
     if quoted[1:-1].strip() in MARKS:
         return quoted
@@ -240,10 +186,6 @@ def _blank_quotation(match: re.Match[str]) -> str:
 
 
 def blank_quotations(prose) -> list[str]:
-    """The lines with each quotation blanked at equal length, found across the wrapped lines of one paragraph.
-
-    A paragraph is a run of lines that hold anything; a blank line ends it.
-    """
     blanked = list(prose)
     number = 0
     while number < len(blanked):
@@ -258,14 +200,6 @@ def blank_quotations(prose) -> list[str]:
 
 
 def claim_lines(lines) -> list[str]:
-    """Per line, the prose a claim can sit in.
-
-    The prose is the line with its code spans, its mentioned glyphs and
-    its quotations blanked at equal length. A fenced line, a block-quoted
-    line and a blank line hold no claim and come back empty: fenced text
-    is code, and quotation is the form kept for someone else's words. A
-    quotation is found across the wrapped lines of one paragraph.
-    """
     fenced = fenced_line_numbers(lines)
     return blank_quotations(
         [
@@ -278,12 +212,6 @@ def claim_lines(lines) -> list[str]:
 
 
 def marked_lines(blocks) -> dict[str, list[str]]:
-    """Lines claiming under a mark, keyed by mark.
-
-    Fenced code, block quotes, quotations and code spans are skipped, and so
-    is a glyph written as a mention beside its mark's name, which holds no
-    claim under that mark.
-    """
     lines = [line for block in blocks for line in block.splitlines()]
     found = {mark: [] for mark in MARKS}
     for line, prose in zip(lines, claim_lines(lines)):
@@ -295,12 +223,6 @@ def marked_lines(blocks) -> dict[str, list[str]]:
 
 
 def batch_transcript(payload) -> str:
-    """The transcript holding text the agent this batch belongs to wrote.
-
-    A subagent's turns go to `<session transcript stem>/subagents/agent-<id>.jsonl`,
-    with a workflow agent's file one level deeper, and reach the session
-    transcript never.
-    """
     session = payload.get("transcript_path", "")
     agent = payload.get("agent_id")
     if not agent:

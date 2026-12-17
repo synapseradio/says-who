@@ -1,11 +1,4 @@
 #!/usr/bin/env python3
-"""PostToolBatch hook: reports each marked line of the open turn once per session.
-
-Never blocks. Speaks only after a batch holding a write call, and skips a
-line the turn's record shows a Stop, SubagentStop or handback pass already
-sent. Reads the model's own text for marks alone.
-"""
-
 import sys
 import time
 from pathlib import Path
@@ -31,13 +24,10 @@ from says_who.output import context
 from says_who.passes import flat
 from says_who.scan import batch_transcript, last_turn_text, marked_lines
 
-# The tools whose calls can carry a claim out of the agent's hands. Bash and
-# MCP tools stay out, since their side effects cannot be told from the name.
 WRITE_TOOLS = frozenset({"Edit", "Write", "NotebookEdit", "Agent", "SendMessage"})
 
 
 def holds_write_call(payload) -> bool:
-    """Whether the batch holds a write call, true where the payload lists no calls."""
     calls = payload.get("tool_calls")
     if not isinstance(calls, list):
         return True

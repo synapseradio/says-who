@@ -1,13 +1,3 @@
-"""Contract tests for what the plugin delivers into a session, run from the plugin root.
-
-    uv run --no-project --python 3.14 python -m unittest discover -s tests -p test_delivery.py -v
-
-README.md, "How it works", says each session and each helper agent receives the
-rule text when it starts. The tests hold that each start delivers the shipped
-rule body into the model's context from an empty home folder and no plugin
-data folder, and that hooks.json wires both starts to a local command.
-"""
-
 import json
 import shutil
 import tempfile
@@ -21,15 +11,12 @@ from says_who.delivery import RULE_BODY
 
 WIRING = json.loads((PLUGIN_ROOT / "hooks" / "hooks.json").read_text())["hooks"]
 
-# An invented rule file: the hook delivers what sits below the divider and
-# keeps what sits above it on disk.
 ABOVE_DIVIDER = "Notes for whoever maintains the plugin."
 BELOW_DIVIDER = "## a-sample-rule\n\nEnd each unchecked claim with its mark."
 FIXTURE_RULE = f"# Sample\n\n{ABOVE_DIVIDER}\n\n---\n\n{BELOW_DIVIDER}\n"
 
 
 def plugin_shipping(root: Path, rule: str) -> None:
-    """A copy of the plugin's code under `root`, shipping `rule` as its rule file."""
     ignore = shutil.ignore_patterns("__pycache__")
     for part in ("hooks", "says_who"):
         shutil.copytree(PLUGIN_ROOT / part, root / part, ignore=ignore)
@@ -56,7 +43,6 @@ class TheHookDeliversTheShippedRuleOnEveryStart(unittest.TestCase):
         )
         for label, script, payload in starts:
             with self.subTest(start=label), tempfile.TemporaryDirectory() as scratch:
-                # An empty home and no plugin data: the rule text ships with the plugin.
                 env = isolated_environment(Path(scratch) / "home")
                 code, out, err = run_hook(
                     payload, env=env, script=self.shipped / script.relative_to(PLUGIN_ROOT)

@@ -1,12 +1,3 @@
-"""Contract test for the reported-lines record: it discloses no conversation text.
-
-    uv run --no-project --python 3.14 python -m unittest discover -s tests -p test_ledger_content.py -v
-
-README.md, "How it works", says the plugin keeps a fingerprint of each line it
-has sent, never the text. The test holds that no word of a reported line
-reaches a file in the plugin's data folder.
-"""
-
 import tempfile
 import unittest
 from pathlib import Path

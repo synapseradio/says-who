@@ -1,21 +1,3 @@
-"""Every string a hook sends to a model or shows the user.
-
-A message is a tuple of its parts in the order they are sent, named for the
-situation that sends it: BLOCK_MESSAGE and MID_TURN_NOTICE. The parts of one
-message are joined by PART_BREAK. A part is a template, and each placeholder
-is named for what fills it:
-
-- `{response}`: TOP_LEVEL_RESPONSE or SUBAGENT_RESPONSE
-- `{token}`, `{mark_name}`: a mark's token and its name
-- `{marked_line}`: one marked line
-- `{marked_lines}`: the MARKED_LINE of each line under one mark, joined by LINE_BREAK
-- `{mark_listings}`: one MARK_LISTING per mark
-
-The PERSON strings are the one line a hook shows the user, where `{count}` is
-the number of marked lines a pass found, `{lines}` is PERSON_ONE_LINE or
-PERSON_MANY_LINES, and `{cap}` is the turn's block limit.
-"""
-
 PART_BREAK = "\n\n"
 LINE_BREAK = "\n"
 

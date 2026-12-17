@@ -1,15 +1,3 @@
-"""Tests for the mark checks on a reply, a delegate report, a handback and an open turn.
-
-    uv run --no-project --python 3.14 python -m unittest discover -s tests -p test_verify_marks.py -v
-
-Each test drives a hook script through stdin the way the harness does, with
-every fixture built in a temporary directory under an isolated environment.
-README.md, "How it works", says a hook sends back a reply or a helper's report
-that carries a mark, and that mid-turn a hook lists the marked lines without
-blocking. The tests hold both, and that the mid-turn list shows each marked
-line once per session.
-"""
-
 from __future__ import annotations
 
 import unittest
@@ -65,7 +53,6 @@ class MarkCase(HookCase):
         return self.run_pass(STOP, stop(message, **extra))
 
     def assert_person_sees(self, result, expected, *marked_lines) -> None:
-        """The person line equals `expected`, is one line, and quotes none of the marked lines."""
         line = result.get("systemMessage")
         assert line == expected, f"the person line is {line!r}"
         assert "\n" not in line, "the person line spans several lines"
@@ -108,17 +95,8 @@ class AReplyEndingOnAMarkIsSentBack(MarkCase):
 
 
 class AMarkThatIsCodeOrTalkAboutAMarkDoesNotBlock(MarkCase):
-    """A mark in code formatting, or beside its own name, is no claim.
-
-    README.md, "Good to know", says the hooks skip a mark in backticks or after
-    its name. DESIGN.md, "What the scan counts as a claim", adds quoted text and
-    a block quote. Each row also holds fenced code, which neither page names,
-    and a bare mark on the same line, which stays a claim.
-    """
-
     def test_which_marks_count(self) -> None:
         in_words = "The unsourced mark, `[?]`, says no source is on file"
-        # (label, reply, blocks)
         rows = (
             (
                 "a fenced block",
