@@ -1,6 +1,6 @@
 {
 	"name": "says-who",
-	"version": "1.0.0",
+	"version": "1.0.1",
 	"description": "Claude marks each statement it has no source for. Hooks send a reply or subagent report that still carries a mark back to be sourced or cut. The `enforce` setting turns the hooks' checks off and keeps the marks.",
 	"license": "MIT",
 	"keywords": ["hooks", "verification", "epistemics", "evidence"],
